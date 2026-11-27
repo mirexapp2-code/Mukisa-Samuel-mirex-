@@ -1,0 +1,512 @@
+{
+  "entities": {
+    "UserPublic": {
+      "title": "UserPublic",
+      "description": "Publicly visible Mirex user profile without sensitive PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "about": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "isOnline": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "photoPrivacy": { "type": "string", "enum": ["everyone", "contacts", "nobody"] },
+        "statusPrivacy": { "type": "string", "enum": ["everyone", "contacts", "nobody"] },
+        "lastSeenPrivacy": { "type": "string", "enum": ["everyone", "contacts", "nobody"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "about", "photoUrl", "isOnline", "lastSeen", "photoPrivacy", "statusPrivacy", "lastSeenPrivacy", "createdAt", "updatedAt"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private user PII and preferences isolated to the owner.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "theme": { "type": "string", "enum": ["light", "dark"] },
+        "mediaQuality": { "type": "string", "enum": ["hd", "standard"] },
+        "noiseSuppression": { "type": "boolean" },
+        "readReceipts": { "type": "boolean" },
+        "archivedConvIds": { "type": "array", "description": "Conversation IDs moved to the user's Archived folder." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "phone", "theme", "mediaQuality", "noiseSuppression", "readReceipts", "updatedAt"]
+    },
+    "DirectoryHash": {
+      "title": "DirectoryHash",
+      "description": "SHA-256 lookup entry mapping a hashed email or phone to a public Mirex profile without exposing PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "about": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "about", "photoUrl", "updatedAt"]
+    },
+    "Contact": {
+      "title": "Contact",
+      "description": "User's personal saved contact from phonebook, vCard import, or manual entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "email": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "linkedUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "source": { "type": "string", "enum": ["phone", "manual", "vcf", "directory"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "ownerId", "name", "phone", "email", "linkedUid", "photoUrl", "source", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "A direct 1-on-1 chat or multi-user group conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["direct", "group"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantIds": { "type": "array" },
+        "adminIds": { "type": "array" },
+        "lastMessageText": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "lastMessageSenderId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "lastMessageAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "description", "photoUrl", "creatorId", "participantIds", "adminIds", "lastMessageText", "lastMessageSenderId", "lastMessageAt", "createdAt", "updatedAt"]
+    },
+    "ConversationMember": {
+      "title": "ConversationMember",
+      "description": "Member metadata and role inside a conversation or group.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "role": { "type": "string", "enum": ["admin", "member"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoUrl", "role", "joinedAt", "updatedAt"]
+    },
+    "Message": {
+      "title": "Message",
+      "description": "Message inside a direct or group conversation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": { "type": "string", "enum": ["text", "image", "audio", "call"] },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "minLength": 0, "maxLength": 350000 },
+        "callType": { "type": "string", "enum": ["", "audio", "video"] },
+        "callDurationSec": { "type": "number" },
+        "reactions": { "type": "object", "description": "Map of participant UID to selected emoji reaction." },
+        "forwarded": { "type": "boolean", "description": "Whether the message was forwarded from another conversation." },
+        "deletedForEveryone": { "type": "boolean", "description": "Whether the message was deleted for everyone." },
+        "replyToId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "replyToSender": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "replyToText": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "senderId", "senderName", "type", "text", "mediaUrl", "callType", "callDurationSec", "createdAt"]
+    },
+    "StatusUpdate": {
+      "title": "StatusUpdate",
+      "description": "24-hour status story update shared with contacts.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "type": { "type": "string", "enum": ["image", "text"] },
+        "mediaUrl": { "type": "string", "minLength": 0, "maxLength": 350000 },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "bgColor": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "visibleToIds": { "type": "array" },
+        "viewerIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "authorId", "authorName", "authorPhotoUrl", "type", "mediaUrl", "caption", "bgColor", "visibleToIds", "viewerIds", "createdAt", "updatedAt"]
+    },
+    "CallSession": {
+      "title": "CallSession",
+      "description": "1-on-1 or group voice/video call session and log record.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "hostName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "type": { "type": "string", "enum": ["audio", "video"] },
+        "mode": { "type": "string", "enum": ["direct", "group"] },
+        "status": { "type": "string", "enum": ["ringing", "active", "ended"] },
+        "participantIds": { "type": "array" },
+        "activeParticipantIds": { "type": "array" },
+        "durationSec": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "hostId", "hostName", "title", "type", "mode", "status", "participantIds", "activeParticipantIds", "durationSec", "createdAt", "updatedAt"]
+    },
+    "CallParticipant": {
+      "title": "CallParticipant",
+      "description": "Active media state of a participant inside a call.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "micEnabled": { "type": "boolean" },
+        "camEnabled": { "type": "boolean" },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoUrl", "micEnabled", "camEnabled", "joinedAt", "updatedAt"]
+    },
+    "CallSignal": {
+      "title": "CallSignal",
+      "description": "WebRTC offer, answer, or ICE candidate signal between call peers.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["offer", "answer", "ice"] },
+        "payload": { "type": "string", "minLength": 2, "maxLength": 24000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "toUid", "kind", "payload", "createdAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "One-to-many broadcast channel for updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerIds": { "type": "array" },
+        "isPublic": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "photoUrl", "creatorId", "followerIds", "isPublic", "createdAt", "updatedAt"]
+    },
+    "ChannelPost": {
+      "title": "ChannelPost",
+      "description": "Broadcast update posted inside a channel.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "minLength": 0, "maxLength": 350000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "channelId", "authorId", "text", "mediaUrl", "createdAt"]
+    },
+    "Community": {
+      "title": "Community",
+      "description": "WhatsApp-style Community organizing multiple related groups.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberIds": { "type": "array" },
+        "adminIds": { "type": "array" },
+        "groupIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "description", "photoUrl", "creatorId", "memberIds", "adminIds", "groupIds", "createdAt", "updatedAt"]
+    },
+    "RewardProfile": {
+      "title": "RewardProfile",
+      "description": "User UGX wallet balance, daily quiz streak, referral captain status, and Mirex Gold state.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "balanceUgx": { "type": "number" },
+        "totalEarnedUgx": { "type": "number" },
+        "commissionEarnedUgx": { "type": "number" },
+        "quizStreak": { "type": "number" },
+        "lastQuizDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "referralCount": { "type": "number" },
+        "isCaptain": { "type": "boolean" },
+        "referredBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "isGold": { "type": "boolean" },
+        "goldExpiresAt": { "type": "number" },
+        "goldPaymentRef": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "photoUrl", "balanceUgx", "totalEarnedUgx", "commissionEarnedUgx", "quizStreak", "lastQuizDate", "referralCount", "isCaptain", "referredBy", "isGold", "goldExpiresAt", "createdAt", "updatedAt"]
+    },
+    "RewardLedgerEntry": {
+      "title": "RewardLedgerEntry",
+      "description": "UGX wallet transaction history entry for quiz, referral, captain commission, fan of the week, gifts, or Gold.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["quiz", "referral", "captain_commission", "fan_of_week", "gift_sent", "gift_received", "gold_subscription"] },
+        "amountUgx": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "relatedUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "type", "amountUgx", "description", "relatedUid", "createdAt"]
+    },
+    "ReferralRecord": {
+      "title": "ReferralRecord",
+      "description": "Tracks real invited friends under a Refer & Earn Captain.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "captainUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referredName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "referredPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "signupBonusUgx": { "type": "number" },
+        "teamMemberEarningsUgx": { "type": "number" },
+        "captainCommissionUgx": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "captainUid", "referredUid", "referredName", "referredPhotoUrl", "signupBonusUgx", "teamMemberEarningsUgx", "captainCommissionUgx", "createdAt", "updatedAt"]
+    },
+    "GroupFanAward": {
+      "title": "GroupFanAward",
+      "description": "Weekly Fan of the Week winner computed from real group messages.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "weekKey": { "type": "string", "minLength": 4, "maxLength": 24 },
+        "winnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "winnerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "winnerPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "messageCount": { "type": "number" },
+        "rewardUgx": { "type": "number" },
+        "awardedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "expiresAt": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "weekKey", "winnerUid", "winnerName", "winnerPhotoUrl", "messageCount", "rewardUgx", "awardedByUid", "expiresAt", "createdAt"]
+    },
+    "WorldProfile": {
+      "title": "WorldProfile",
+      "description": "Privacy-safe public Mirex World Room profile containing only username, photo, country flag, and interests (no phone or exact location).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "username": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "countryCode": { "type": "string", "minLength": 2, "maxLength": 4 },
+        "countryName": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "countryFlag": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "interests": { "type": "array" },
+        "bio": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "isOnline": { "type": "boolean" },
+        "isGold": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "username", "displayName", "photoUrl", "countryCode", "countryName", "countryFlag", "interests", "bio", "isOnline", "isGold", "lastSeen", "updatedAt"]
+    },
+    "WorldRoomMessage": {
+      "title": "WorldRoomMessage",
+      "description": "Message inside a public Mirex World Room supporting text, photos, voice notes, stickers, gifts, reactions, and replies.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "senderFlag": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "senderCountry": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "senderPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "senderIsGold": { "type": "boolean" },
+        "type": { "type": "string", "enum": ["text", "image", "audio", "sticker", "gift"] },
+        "text": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "mediaUrl": { "type": "string", "minLength": 0, "maxLength": 350000 },
+        "reactions": { "type": "object" },
+        "replyToId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "replyToSender": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "replyToText": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "giftAmountUgx": { "type": "number" },
+        "giftToUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "giftToName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "roomId", "senderId", "senderName", "senderFlag", "senderCountry", "senderPhotoUrl", "senderIsGold", "type", "text", "mediaUrl", "createdAt"]
+    },
+    "WorldFriendRequest": {
+      "title": "WorldFriendRequest",
+      "description": "Mutual friend request between World Room users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "fromPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "fromFlag": { "type": "string", "minLength": 1, "maxLength": 16 },
+        "toUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "toPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fromUid", "fromName", "fromPhotoUrl", "fromFlag", "toUid", "toName", "toPhotoUrl", "status", "createdAt", "updatedAt"]
+    },
+    "WorldFollow": {
+      "title": "WorldFollow",
+      "description": "One-way follow link between World Room users.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "followerUid", "targetUid", "createdAt"]
+    },
+    "WorldReport": {
+      "title": "WorldReport",
+      "description": "Safety report submitted against a World Room user.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reportedUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "roomId": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "reportedUid", "reason", "roomId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublic" },
+      "description": "Public Mirex profile documents."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivate" },
+      "description": "Owner-only PII and preferences (docId = info)."
+    },
+    "/users/{userId}/contacts/{contactId}": {
+      "schema": { "$ref": "#/entities/Contact" },
+      "description": "Owner-only synced phone contacts and manual friends."
+    },
+    "/directory_hashes/{hashId}": {
+      "schema": { "$ref": "#/entities/DirectoryHash" },
+      "description": "Privacy-preserving SHA-256 lookup documents for finding friends by email or phone."
+    },
+    "/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/Conversation" },
+      "description": "1-on-1 chats and group conversations."
+    },
+    "/conversations/{conversationId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/ConversationMember" },
+      "description": "Conversation members and roles."
+    },
+    "/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/Message" },
+      "description": "Messages belonging to a conversation."
+    },
+    "/statuses/{statusId}": {
+      "schema": { "$ref": "#/entities/StatusUpdate" },
+      "description": "Status updates visible to authorized contacts."
+    },
+    "/calls/{callId}": {
+      "schema": { "$ref": "#/entities/CallSession" },
+      "description": "1-on-1 and group voice/video call sessions."
+    },
+    "/calls/{callId}/participants/{participantUid}": {
+      "schema": { "$ref": "#/entities/CallParticipant" },
+      "description": "Participants currently joined in a call."
+    },
+    "/calls/{callId}/signals/{signalId}": {
+      "schema": { "$ref": "#/entities/CallSignal" },
+      "description": "WebRTC peer-to-peer signaling messages."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "Broadcast channels."
+    },
+    "/channels/{channelId}/posts/{postId}": {
+      "schema": { "$ref": "#/entities/ChannelPost" },
+      "description": "Posts inside a channel."
+    },
+    "/communities/{communityId}": {
+      "schema": { "$ref": "#/entities/Community" },
+      "description": "Communities grouping related chats."
+    },
+    "/rewards_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/RewardProfile" },
+      "description": "UGX wallet balance, daily quiz streak, referral captain state, and Mirex Gold badge status."
+    },
+    "/rewards_ledger/{txId}": {
+      "schema": { "$ref": "#/entities/RewardLedgerEntry" },
+      "description": "UGX transaction ledger entries."
+    },
+    "/referrals/{referredUid}": {
+      "schema": { "$ref": "#/entities/ReferralRecord" },
+      "description": "Real referral links between captains and invited friends."
+    },
+    "/group_fan_awards/{awardId}": {
+      "schema": { "$ref": "#/entities/GroupFanAward" },
+      "description": "Fan of the Week winner certificates per group and week."
+    },
+    "/world_profiles/{userId}": {
+      "schema": { "$ref": "#/entities/WorldProfile" },
+      "description": "Privacy-safe public Mirex World Room user profiles."
+    },
+    "/world_rooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/WorldRoomMessage" },
+      "description": "Messages in public Mirex World Rooms."
+    },
+    "/world_friend_requests/{reqId}": {
+      "schema": { "$ref": "#/entities/WorldFriendRequest" },
+      "description": "Mutual friend requests between World Room users."
+    },
+    "/world_follows/{followId}": {
+      "schema": { "$ref": "#/entities/WorldFollow" },
+      "description": "Follow relationships between World Room users."
+    },
+    "/world_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/WorldReport" },
+      "description": "Safety reports for World Room moderation."
+    }
+  }
+}

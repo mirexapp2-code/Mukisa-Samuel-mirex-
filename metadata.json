@@ -1,0 +1,6 @@
+{
+  "name": "Mirex",
+  "description": "Instant messaging, status updates, group chats, phone contacts sync, photo sharing, and HD one-on-one & group voice and video calls.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
