@@ -1,12 +1,12 @@
 {
-  "projectId": "gen-lang-client-0902373497",
-  "appId": "1:312968577589:web:74df2311139024f5e8a77c",
-  "apiKey": "AIzaSyBqZ4rLDgucH_BJIWrgh0qWKITwyl6cMUE",
-  "authDomain": "gen-lang-client-0902373497.firebaseapp.com",
-  "firestoreDatabaseId": "ai-studio-f14e7c42-adbd-41e0-97cf-ed32da637506",
-  "storageBucket": "gen-lang-client-0902373497.firebasestorage.app",
-  "messagingSenderId": "312968577589",
-  "measurementId": "",
-  "oAuthClientId": "312968577589-2gtc80ol5mn5rjpi6v9rq3khs4t9dkpq.apps.googleusercontent.com",
+  "projectId": "netfly-33c03",
+  "app": "1:780293125819:web:3f9da3d7e5bb2ed0a1a51b1",
+  "apiKey": "AIzaSyBkDXdjCyHd1GMIyjsrmAYAi0vf3faznsg",
+  "authDomain": "netfly-33c03.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "netfly-33c03.firebasestorage.app",
+  "messagingSenderId": "780293125819",
+  "measurementId": "G-2Q7J9LQ0T7",
+  "oAuthClientId": "",
   "recaptchaSiteKey": ""
 }
