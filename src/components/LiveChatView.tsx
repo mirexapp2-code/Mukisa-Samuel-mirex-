@@ -31,6 +31,10 @@ import {
   toMillis,
 } from '../lib/firebase';
 import { getOrCreateGuestUser, updateStoredGuestDisplayName } from '../lib/guestUser';
+import {
+  playSoftTone,
+  showIncomingMessageBrowserNotification,
+} from '../lib/mediaUtils';
 import type { UserPublic } from '../types/mirex';
 import { Avatar } from './Avatar';
 
@@ -122,6 +126,8 @@ export function LiveChatView({
   const [nowTick, setNowTick] = useState(() => Date.now());
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const initializedLiveFeedRef = useRef(false);
+  const seenLiveMsgIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const id = window.setInterval(() => setNowTick(Date.now()), 15_000);
@@ -305,6 +311,30 @@ export function LiveChatView({
             timeMs: toMillis(data.time),
           };
         });
+
+        const wasInit = initializedLiveFeedRef.current;
+        if (wasInit) {
+          const incoming = rows.filter(
+            (m) =>
+              !seenLiveMsgIdsRef.current.has(m.id) &&
+              m.senderId !== myIdentity.uid &&
+              (m.chatId === 'global' ||
+                m.receiverId === myIdentity.uid ||
+                m.chatId.includes(myIdentity.uid))
+          );
+          if (incoming.length > 0) {
+            const latest = incoming[incoming.length - 1];
+            playSoftTone('receive');
+            showIncomingMessageBrowserNotification({
+              title: latest.senderName || 'Live Chat',
+              body: latest.text,
+              tag: `mirex-live-${latest.chatId}`,
+            });
+          }
+        }
+        rows.forEach((m) => seenLiveMsgIdsRef.current.add(m.id));
+        initializedLiveFeedRef.current = true;
+
         setAllMessages(rows);
         setSyncError(null);
       },
@@ -322,8 +352,11 @@ export function LiveChatView({
         }
       }
     );
-    return () => unsub();
-  }, [isJoined]);
+    return () => {
+      unsub();
+      initializedLiveFeedRef.current = false;
+    };
+  }, [isJoined, myIdentity.uid]);
 
   const activePeer = useMemo(
     () =>

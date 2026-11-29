@@ -856,11 +856,18 @@ export function useMirexStore() {
           });
         } else {
           const pData = snap.data();
-          effectiveName = ((pData?.displayName as string) || effectiveName).slice(0, 80);
+          const existingName = (pData?.displayName as string) || '';
+          const shouldApplySeedName =
+            Boolean(seed?.displayName) &&
+            (!existingName || existingName === 'Mirex User' || existingName.startsWith('Guest_'));
+          effectiveName = (
+            shouldApplySeedName ? seed!.displayName! : existingName || effectiveName
+          ).slice(0, 80);
           effectiveAbout = ((pData?.about as string) || effectiveAbout).slice(0, 160);
           effectivePhoto = ((pData?.photoUrl as string) || effectivePhoto).slice(0, 300000);
 
           await updateDoc(publicRef, {
+            ...(shouldApplySeedName ? { displayName: effectiveName } : {}),
             isOnline: true,
             lastSeen: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -880,7 +887,14 @@ export function useMirexStore() {
               updatedAt: serverTimestamp(),
             });
           } else {
-            effectivePhone = ((privSnap.data()?.phone as string) || effectivePhone).slice(0, 32);
+            const existingPhone = (privSnap.data()?.phone as string) || '';
+            effectivePhone = (existingPhone || effectivePhone).slice(0, 32);
+            if (!existingPhone && effectivePhone) {
+              await updateDoc(privateRef, {
+                phone: effectivePhone,
+                updatedAt: serverTimestamp(),
+              }).catch(() => {});
+            }
           }
         }
 

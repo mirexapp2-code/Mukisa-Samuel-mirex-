@@ -1,27 +1,70 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getDatabase, type Database } from 'firebase/database';
-import { doc, getDocFromServer, getFirestore, Timestamp } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  Timestamp,
+  type Firestore,
+} from 'firebase/firestore';
+import rawFirebaseConfig from '../../firebase-applet-config.json';
+
+interface AppletFirebaseConfig {
+  projectId: string;
+  appId?: string;
+  app?: string;
+  apiKey: string;
+  authDomain: string;
+  firestoreDatabaseId?: string;
+  storageBucket?: string;
+  messagingSenderId?: string;
+  measurementId?: string;
+  databaseURL?: string;
+}
+
+const rawConfig = rawFirebaseConfig as AppletFirebaseConfig;
 
 const firebaseConfig = {
-  apiKey: "AIzaSyBkDXdjCyHd1GMIyjsrmAYAi0vf3faznsg",
-  authDomain: "netfly-33c03.firebaseapp.com",
-  projectId: "netfly-33c03",
-  storageBucket: "netfly-33c03.firebasestorage.app",
-  messagingSenderId: "778479302209",
-  appId: "1:778479302209:web:4c379a9cea70367a2938c0",
-  measurementId: "G-4PEKL6XKV7"
+  apiKey: rawConfig.apiKey,
+  authDomain: rawConfig.authDomain,
+  projectId: rawConfig.projectId,
+  storageBucket: rawConfig.storageBucket || `${rawConfig.projectId}.firebasestorage.app`,
+  messagingSenderId: rawConfig.messagingSenderId || '',
+  appId: rawConfig.appId || rawConfig.app || '',
+  ...(rawConfig.measurementId ? { measurementId: rawConfig.measurementId } : {}),
+  ...(rawConfig.databaseURL ? { databaseURL: rawConfig.databaseURL } : {}),
 };
 
+export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
+export const FIRESTORE_DATABASE_ID = rawConfig.firestoreDatabaseId || '(default)';
+export const FIREBASE_AUTH_DOMAIN = firebaseConfig.authDomain;
+
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app);
+const customDbId =
+  rawConfig.firestoreDatabaseId && rawConfig.firestoreDatabaseId !== '(default)'
+    ? rawConfig.firestoreDatabaseId
+    : undefined;
+
+let firestoreInstance: Firestore;
+try {
+  const localCache = persistentLocalCache({
+    tabManager: persistentMultipleTabManager(),
+  });
+  firestoreInstance = customDbId
+    ? initializeFirestore(app, { localCache }, customDbId)
+    : initializeFirestore(app, { localCache });
+} catch {
+  firestoreInstance = customDbId ? getFirestore(app, customDbId) : getFirestore(app);
+}
+
+export const db = firestoreInstance;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-
-export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-export const FIRESTORE_DATABASE_ID = '';
-export const FIREBASE_AUTH_DOMAIN = firebaseConfig.authDomain;
 
 const configuredRtdbUrl =
   (firebaseConfig as { databaseURL?: string }).databaseURL ||
