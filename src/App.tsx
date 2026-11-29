@@ -6,6 +6,7 @@ import {
   Lock,
   MessageCircle,
   MessageSquare,
+  Music,
   Phone,
   Send,
   Sparkles,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { LiveChatView } from './components/LiveChatView';
 import { MediaHubView } from './components/MediaHubView';
+import { MusicCatalogView } from './components/MusicCatalogView';
 import { FootballHubView } from './components/FootballHubView';
 import { WorldRoomView } from './components/WorldRoomView';
 import {
@@ -316,11 +318,12 @@ function MirexApp() {
     badge?: number;
   }> = [
     { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnreadChats },
+    { id: 'music', label: 'Music', icon: Music },
     { id: 'livechat', label: 'Chat', icon: MessageCircle },
     { id: 'updates', label: 'Updates', icon: CircleDot },
     { id: 'communities', label: 'Communities', icon: Users },
     { id: 'calls', label: 'Calls', icon: Phone },
-    { id: 'media', label: 'Media', icon: Globe },
+    { id: 'media', label: 'Media Hub', icon: Globe },
     { id: 'football', label: 'Football', icon: Trophy },
     { id: 'worldroom', label: 'World Room', icon: Sparkles },
   ];
@@ -563,6 +566,8 @@ function MirexApp() {
             onOpenProfile={() => setOverlayView('profile')}
           />
         );
+      case 'music':
+        return <MusicCatalogView onOpenProfile={() => setOverlayView('profile')} />;
       case 'media':
         return (
           <MediaHubView
@@ -813,7 +818,9 @@ function MirexApp() {
                     if (
                       item.id === 'football' ||
                       item.id === 'worldroom' ||
-                      item.id === 'livechat'
+                      item.id === 'livechat' ||
+                      item.id === 'music' ||
+                      item.id === 'media'
                     ) {
                       store.setActiveConvId('');
                     }
@@ -898,7 +905,11 @@ function MirexApp() {
       <section
         className={`flex flex-col h-full ${
           overlayView === null &&
-          (activeTab === 'football' || activeTab === 'worldroom' || activeTab === 'livechat') &&
+          (activeTab === 'football' ||
+            activeTab === 'worldroom' ||
+            activeTab === 'livechat' ||
+            activeTab === 'music' ||
+            activeTab === 'media') &&
           !activeConversation
             ? 'flex-1 min-w-0'
             : 'w-full lg:w-[390px] xl:w-[420px] lg:border-r border-black/8 dark:border-white/10 shrink-0'
@@ -913,7 +924,7 @@ function MirexApp() {
         {overlayView === null && (
           <nav
             aria-label="Primary navigation"
-            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-8 items-center px-0.5 shrink-0"
+            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-9 items-center px-0.5 shrink-0"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -927,7 +938,9 @@ function MirexApp() {
                     if (
                       item.id === 'football' ||
                       item.id === 'worldroom' ||
-                      item.id === 'livechat'
+                      item.id === 'livechat' ||
+                      item.id === 'music' ||
+                      item.id === 'media'
                     ) {
                       store.setActiveConvId('');
                     }
@@ -970,7 +983,11 @@ function MirexApp() {
           activeConversation
             ? 'flex'
             : overlayView === null &&
-                (activeTab === 'football' || activeTab === 'worldroom' || activeTab === 'livechat')
+                (activeTab === 'football' ||
+                  activeTab === 'worldroom' ||
+                  activeTab === 'livechat' ||
+                  activeTab === 'music' ||
+                  activeTab === 'media')
             ? 'hidden'
             : 'hidden lg:flex'
         }`}

@@ -12,6 +12,7 @@ export type MediaQuality = 'hd' | 'standard';
 export type AppTheme = 'light' | 'dark';
 export type ActiveTab =
   | 'chats'
+  | 'music'
   | 'livechat'
   | 'updates'
   | 'communities'
