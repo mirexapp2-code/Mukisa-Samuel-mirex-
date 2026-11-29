@@ -97,6 +97,8 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
         "role": { "type": "string", "enum": ["admin", "member"] },
+        "isTyping": { "type": "boolean" },
+        "typingAt": { "type": "string", "format": "date-time" },
         "joinedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -413,6 +415,35 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "reporterUid", "reportedUid", "reason", "roomId", "createdAt"]
+    },
+    "LiveChatMessage": {
+      "title": "LiveChatMessage",
+      "description": "Real-time live chat message stored in the chats collection.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "minLength": 1, "maxLength": 260, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "receiverId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "receiverName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "time": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderId", "senderName", "text", "time"]
+    },
+    "LiveUserPresence": {
+      "title": "LiveUserPresence",
+      "description": "Online presence status for Mirex Live Chat users.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "isOnline": { "type": "boolean" },
+        "isGuest": { "type": "boolean" },
+        "lastSeen": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "isOnline", "lastSeen"]
     }
   },
   "firestore": {
@@ -507,6 +538,14 @@
     "/world_reports/{reportId}": {
       "schema": { "$ref": "#/entities/WorldReport" },
       "description": "Safety reports for World Room moderation."
+    },
+    "/chats/{msgId}": {
+      "schema": { "$ref": "#/entities/LiveChatMessage" },
+      "description": "Real-time live chat messages."
+    },
+    "/live_users/{userId}": {
+      "schema": { "$ref": "#/entities/LiveUserPresence" },
+      "description": "Online user presence entries for the Live Chat tab."
     }
   }
 }

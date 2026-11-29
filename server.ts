@@ -6,6 +6,11 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  BUILTIN_UGANDAN_SONGS,
+  MUSIC_CATEGORY_TERMS,
+  type BuiltinMusicTrack,
+} from './src/data/ugandanMusicFallback.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -690,6 +695,7 @@ async function startServer() {
     id: string;
     leagueCode: string;
     leagueName: string;
+    leagueCountry?: string;
     homeTeam: string;
     awayTeam: string;
     homeLogo: string;
@@ -812,12 +818,191 @@ async function startServer() {
 
       ESPN_SCOREBOARD_CACHE.set(cacheKey, {
         data: matches,
-        expiresAt: Date.now() + 20 * 1000, // 20s real live cache
+        expiresAt: Date.now() + 20 * 1000,
       });
       return matches;
     } catch {
       return [];
     }
+  }
+
+  const API_SPORTS_CACHE = new Map<
+    string,
+    CacheEntry<{
+      liveMatches: LiveMatchDto[];
+      upcomingMatches: LiveMatchDto[];
+      finishedMatches: LiveMatchDto[];
+      apiError?: string;
+    }>
+  >();
+
+  function extractApiSportsErrors(errorsField: unknown): string {
+    if (!errorsField) return '';
+    if (Array.isArray(errorsField)) {
+      return errorsField.map((e) => String(e)).filter(Boolean).join('; ');
+    }
+    if (typeof errorsField === 'object') {
+      const vals = Object.entries(errorsField as Record<string, unknown>)
+        .map(([k, v]) => `${k}: ${String(v)}`)
+        .filter((s) => !s.endsWith(': '));
+      return vals.join(' | ');
+    }
+    return String(errorsField);
+  }
+
+  async function fetchApiSportsMatches(): Promise<{
+    liveMatches: LiveMatchDto[];
+    upcomingMatches: LiveMatchDto[];
+    finishedMatches: LiveMatchDto[];
+    apiError?: string;
+  }> {
+    const cached = API_SPORTS_CACHE.get('api_sports_matches');
+    if (cached && cached.expiresAt > Date.now()) return cached.data;
+
+    const apiKey = (
+      process.env.FOOTBALL_API_KEY ||
+      process.env.APISPORTS_KEY ||
+      '8dcc62aee4c7aae4afc5eec07c1338af'
+    ).trim();
+
+    if (!apiKey) {
+      return {
+        liveMatches: [],
+        upcomingMatches: [],
+        finishedMatches: [],
+        apiError: 'API-Football key is missing.',
+      };
+    }
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const headers = {
+      'x-apisports-key': apiKey,
+      'User-Agent': 'MirexFootballHub/1.0',
+    };
+
+    let rawLive: any[] = [];
+    let rawToday: any[] = [];
+    const apiErrors: string[] = [];
+
+    try {
+      const liveResp = await fetch('https://v3.football.api-sports.io/fixtures?live=all', {
+        headers,
+      });
+      if (!liveResp.ok) {
+        apiErrors.push(`API-Football Live HTTP ${liveResp.status}: ${liveResp.statusText}`);
+      } else {
+        const liveJson = (await liveResp.json()) as {
+          errors?: unknown;
+          response?: any[];
+        };
+        const errMsg = extractApiSportsErrors(liveJson?.errors);
+        if (errMsg) apiErrors.push(errMsg);
+        if (Array.isArray(liveJson?.response)) {
+          rawLive = liveJson.response;
+        }
+      }
+    } catch (err: unknown) {
+      apiErrors.push(err instanceof Error ? err.message : 'Failed to fetch live fixtures');
+    }
+
+    try {
+      const todayResp = await fetch(
+        `https://v3.football.api-sports.io/fixtures?date=${todayStr}`,
+        { headers }
+      );
+      if (!todayResp.ok) {
+        apiErrors.push(`API-Football Today HTTP ${todayResp.status}: ${todayResp.statusText}`);
+      } else {
+        const todayJson = (await todayResp.json()) as {
+          errors?: unknown;
+          response?: any[];
+        };
+        const errMsg = extractApiSportsErrors(todayJson?.errors);
+        if (errMsg) apiErrors.push(errMsg);
+        if (Array.isArray(todayJson?.response)) {
+          rawToday = todayJson.response;
+        }
+      }
+    } catch (err: unknown) {
+      apiErrors.push(err instanceof Error ? err.message : 'Failed to fetch today fixtures');
+    }
+
+    const LIVE_SHORT_CODES = new Set(['1H', '2H', 'HT', 'ET', 'P', 'LIVE', 'BT']);
+    const FINISHED_SHORT_CODES = new Set(['FT', 'AET', 'PEN', 'AWD', 'WO']);
+
+    const mapFixture = (item: any, forceLiveOnly = false): LiveMatchDto | null => {
+      const fix = item.fixture || {};
+      const lg = item.league || {};
+      const teams = item.teams || {};
+      const goals = item.goals || {};
+      const statusShort = String(fix.status?.short || '').toUpperCase();
+      const statusLong = String(fix.status?.long || '');
+
+      let status: 'LIVE' | 'HT' | 'FT' | 'UPCOMING' = 'UPCOMING';
+      if (LIVE_SHORT_CODES.has(statusShort)) {
+        status = 'LIVE';
+      } else if (FINISHED_SHORT_CODES.has(statusShort)) {
+        status = 'FT';
+      } else {
+        status = 'UPCOMING';
+      }
+
+      if (forceLiveOnly && status !== 'LIVE') {
+        return null;
+      }
+
+      const minuteLabel =
+        statusShort === 'HT'
+          ? 'HT'
+          : fix.status?.elapsed
+            ? `${fix.status.elapsed}'`
+            : statusShort || '';
+
+      return {
+        id: String(fix.id || `${lg.id}_${teams.home?.name}_${teams.away?.name}`),
+        leagueCode: String(lg.id || 'world'),
+        leagueName: String(lg.name || 'World Football'),
+        leagueCountry: String(lg.country || ''),
+        homeTeam: String(teams.home?.name || 'Home'),
+        awayTeam: String(teams.away?.name || 'Away'),
+        homeLogo: String(teams.home?.logo || ''),
+        awayLogo: String(teams.away?.logo || ''),
+        homeScore: Number(goals.home ?? 0),
+        awayScore: Number(goals.away ?? 0),
+        status,
+        minute: minuteLabel,
+        kickoffIso: String(fix.date || new Date().toISOString()),
+        venue: String(fix.venue?.name || ''),
+        detail: String(statusLong || statusShort),
+      };
+    };
+
+    const liveMatches = rawLive
+      .map((item) => mapFixture(item, true))
+      .filter((m): m is LiveMatchDto => m !== null);
+
+    const todayMatches = rawToday
+      .map((item) => mapFixture(item, false))
+      .filter((m): m is LiveMatchDto => m !== null);
+
+    const upcomingMatches = todayMatches
+      .filter((m) => m.status === 'UPCOMING')
+      .sort((a, b) => new Date(a.kickoffIso).getTime() - new Date(b.kickoffIso).getTime());
+
+    const finishedMatches = todayMatches
+      .filter((m) => m.status === 'FT')
+      .sort((a, b) => new Date(b.kickoffIso).getTime() - new Date(a.kickoffIso).getTime());
+
+    const apiError = apiErrors.length > 0 ? Array.from(new Set(apiErrors)).join(' | ') : undefined;
+    const result = { liveMatches, upcomingMatches, finishedMatches, apiError };
+
+    if (!apiError) {
+      API_SPORTS_CACHE.set('api_sports_matches', {
+        data: result,
+        expiresAt: Date.now() + 55 * 1000,
+      });
+    }
+    return result;
   }
 
   function classifyNewsItem(headline: string, description: string): 'transfer' | 'injury' | 'breaking' | 'news' {
@@ -961,32 +1146,100 @@ async function startServer() {
     }
   }
 
+  const API_SPORTS_STANDINGS_CACHE = new Map<
+    string,
+    CacheEntry<{ standings: LiveStandingDto[]; error?: string }>
+  >();
+
+  async function fetchUplApiSportsStandings(): Promise<{
+    standings: LiveStandingDto[];
+    error?: string;
+  }> {
+    const cached = API_SPORTS_STANDINGS_CACHE.get('upl_2026');
+    if (cached && cached.expiresAt > Date.now()) return cached.data;
+
+    const apiKey = (
+      process.env.FOOTBALL_API_KEY ||
+      process.env.APISPORTS_KEY ||
+      '8dcc62aee4c7aae4afc5eec07c1338af'
+    ).trim();
+
+    try {
+      const seasonYear = new Date().getFullYear();
+      const resp = await fetch(
+        `https://v3.football.api-sports.io/standings?league=585&season=${seasonYear}`,
+        { headers: { 'x-apisports-key': apiKey, 'User-Agent': 'MirexFootballHub/1.0' } }
+      );
+      if (!resp.ok) {
+        return { standings: [], error: `API-Football Standings HTTP ${resp.status}` };
+      }
+      const json = (await resp.json()) as {
+        errors?: unknown;
+        response?: Array<{ league?: { standings?: Array<Array<any>> } }>;
+      };
+      const errMsg = extractApiSportsErrors(json?.errors);
+      const rawTable = json?.response?.[0]?.league?.standings?.[0] || [];
+      const standings: LiveStandingDto[] = rawTable.map((row: any) => ({
+        rank: Number(row.rank || 0),
+        team: String(row.team?.name || 'Team'),
+        shortName: String(row.team?.name || 'Team'),
+        logo: String(row.team?.logo || ''),
+        played: Number(row.all?.played || 0),
+        won: Number(row.all?.win || 0),
+        drawn: Number(row.all?.draw || 0),
+        lost: Number(row.all?.lose || 0),
+        gd: String(row.goalsDiff ?? '0'),
+        points: Number(row.points || 0),
+        note: String(row.description || ''),
+      }));
+      const out = { standings, error: errMsg || undefined };
+      API_SPORTS_STANDINGS_CACHE.set('upl_2026', {
+        data: out,
+        expiresAt: Date.now() + 10 * 60 * 1000,
+      });
+      return out;
+    } catch (err: unknown) {
+      return {
+        standings: [],
+        error: err instanceof Error ? err.message : 'Failed to fetch Uganda Premier League standings',
+      };
+    }
+  }
+
   // Real Live Scores, Fixtures, Results & Standings
   app.get('/api/football/live-data', async (req: Request, res: Response) => {
     const standingsLeague = typeof req.query.league === 'string' && req.query.league.trim()
       ? req.query.league.trim()
       : 'eng.1';
 
-    const [allLeagueMatches, standings] = await Promise.all([
-      Promise.all(ESPN_LEAGUES.map((l) => fetchEspnMatches(l.code, l.name))),
-      fetchEspnStandings(standingsLeague),
+    const standingsPromise =
+      standingsLeague === 'ug.1' || standingsLeague === '585'
+        ? fetchUplApiSportsStandings()
+        : fetchEspnStandings(standingsLeague).then((standings) => ({
+            standings,
+            error: undefined as string | undefined,
+          }));
+
+    const [apiData, standingsRes] = await Promise.all([
+      fetchApiSportsMatches(),
+      standingsPromise,
     ]);
 
-    const flatMatches = allLeagueMatches.flat();
-    const liveMatches = flatMatches.filter((m) => m.status === 'LIVE' || m.status === 'HT');
-    const upcomingMatches = flatMatches
-      .filter((m) => m.status === 'UPCOMING')
-      .sort((a, b) => new Date(a.kickoffIso).getTime() - new Date(b.kickoffIso).getTime());
-    const finishedMatches = flatMatches
-      .filter((m) => m.status === 'FT')
-      .sort((a, b) => new Date(b.kickoffIso).getTime() - new Date(a.kickoffIso).getTime());
+    const hasErrorAndNoMatches =
+      Boolean(apiData.apiError) &&
+      apiData.liveMatches.length === 0 &&
+      apiData.upcomingMatches.length === 0 &&
+      apiData.finishedMatches.length === 0;
 
-    res.json({
-      liveMatches,
-      upcomingMatches,
-      finishedMatches,
-      standings,
+    res.status(hasErrorAndNoMatches ? 502 : 200).json({
+      liveMatches: apiData.liveMatches,
+      upcomingMatches: apiData.upcomingMatches,
+      finishedMatches: apiData.finishedMatches,
+      standings: standingsRes.standings,
       standingsLeague,
+      standingsError: standingsRes.error || '',
+      apiError: apiData.apiError || '',
+      apiSource: 'API-Football',
       syncedAt: Date.now(),
     });
   });
@@ -1762,19 +2015,13 @@ async function startServer() {
     }
   });
 
-  // Real online Music Search & Category Feed (iTunes Search API proxy with 5-minute cache)
+  // Bulletproof Multi-API Music Search (iTunes -> Deezer -> Audius -> CORS Proxy -> 20 Built-in Ugandan Songs)
   const MUSIC_CACHE = new Map<string, { data: unknown; expiresAt: number }>();
-  const MUSIC_CATEGORY_TERMS: Record<string, string> = {
-    uganda: 'Eddy Kenzo Jose Chameleone Sheebah Azawi Winnie Nwagi Uganda',
-    afrobeat: 'Burna Boy Wizkid Davido Rema Ayra Starr Tyla',
-    gospel: 'Sinach Nathaniel Bassey Judith Babirye Wilson Bugembe Gospel',
-    amapiano: 'Kabza De Small Tyler ICU Uncle Waffles Amapiano',
-    oldschool: 'Usher Alicia Keys Backstreet Boys Afrigo Band Philly Lutaaya 90s',
-  };
 
   app.get('/api/music/search', async (req: Request, res: Response) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const category = typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'uganda';
+    const category =
+      typeof req.query.category === 'string' ? req.query.category.trim().toLowerCase() : 'uganda';
     const searchTerm = rawQ || MUSIC_CATEGORY_TERMS[category] || MUSIC_CATEGORY_TERMS.uganda;
     const cacheKey = `${category}::${searchTerm.toLowerCase()}`;
 
@@ -1784,46 +2031,160 @@ async function startServer() {
       return;
     }
 
-    try {
-      const apiUrl = `https://itunes.apple.com/search?term=${encodeURIComponent(searchTerm)}&media=music&entity=song&limit=24`;
-      const upstream = await fetch(apiUrl, {
-        headers: { 'User-Agent': 'MirexWebPlayer/1.0' },
-      });
-      if (!upstream.ok) {
-        res.status(502).json({ error: `Music catalog error (${upstream.status})` });
-        return;
+    const fetchJsonWithTimeout = async (url: string, timeoutMs = 6000) => {
+      const ctrl = new AbortController();
+      const t = setTimeout(() => ctrl.abort(), timeoutMs);
+      try {
+        const resp = await fetch(url, {
+          signal: ctrl.signal,
+          headers: { 'User-Agent': 'MirexWebPlayer/1.0' },
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        return (await resp.json()) as Record<string, unknown>;
+      } finally {
+        clearTimeout(t);
       }
-      const rawJson = (await upstream.json()) as {
-        results?: Array<{
-          trackId?: number;
-          trackName?: string;
-          artistName?: string;
-          collectionName?: string;
-          artworkUrl100?: string;
-          previewUrl?: string;
-          trackTimeMillis?: number;
-        }>;
-      };
+    };
 
-      const tracks = (rawJson.results || [])
+    const parseItunes = (rawJson: Record<string, unknown>): BuiltinMusicTrack[] => {
+      const results = Array.isArray(rawJson.results) ? rawJson.results : [];
+      return results
+        .map((r) => r as Record<string, unknown>)
         .filter((r) => Boolean(r.previewUrl && r.trackName && r.artistName))
         .map((r) => ({
-          id: `trk_${r.trackId || Math.random().toString(36).slice(2, 9)}`,
+          id: `it_${String(r.trackId || Math.random().toString(36).slice(2, 9))}`,
           title: String(r.trackName || '').trim(),
           artist: String(r.artistName || '').trim(),
           album: String(r.collectionName || '').trim(),
           coverUrl: String(r.artworkUrl100 || '').replace('100x100bb', '300x300bb'),
           previewUrl: String(r.previewUrl || '').replace(/^http:\/\//i, 'https://'),
-          durationSec: Math.max(15, Math.round(Number(r.trackTimeMillis || 30000) / 1000)),
+          durationSec: Math.max(15, Math.min(90, Math.round(Number(r.trackTimeMillis || 30000) / 1000))),
           category,
+          source: 'itunes' as const,
         }));
+    };
 
-      const payload = { tracks, query: searchTerm, syncedAt: Date.now() };
-      MUSIC_CACHE.set(cacheKey, { data: payload, expiresAt: Date.now() + 5 * 60 * 1000 });
-      res.json(payload);
-    } catch {
-      res.status(503).json({ error: 'Unable to reach music service right now.' });
+    const parseDeezer = (rawJson: Record<string, unknown>): BuiltinMusicTrack[] => {
+      const results = Array.isArray(rawJson.data) ? rawJson.data : [];
+      return results
+        .map((r) => r as Record<string, unknown>)
+        .filter((r) => Boolean(r.preview && r.title))
+        .map((r) => {
+          const artistObj = (r.artist || {}) as Record<string, unknown>;
+          const albumObj = (r.album || {}) as Record<string, unknown>;
+          return {
+            id: `dz_${String(r.id || Math.random().toString(36).slice(2, 9))}`,
+            title: String(r.title || '').trim(),
+            artist: String(artistObj.name || 'Artist').trim(),
+            album: String(albumObj.title || '').trim(),
+            coverUrl: String(albumObj.cover_medium || albumObj.cover_big || albumObj.cover || '').replace(
+              /^http:\/\//i,
+              'https://'
+            ),
+            previewUrl: String(r.preview || '').replace(/^http:\/\//i, 'https://'),
+            durationSec: 60, // 30s preview replayed once to 1 min
+            category,
+            source: 'deezer' as const,
+            replayOnce: true,
+          };
+        });
+    };
+
+    const parseAudius = (rawJson: Record<string, unknown>): BuiltinMusicTrack[] => {
+      const results = Array.isArray(rawJson.data) ? rawJson.data : [];
+      return results
+        .map((r) => r as Record<string, unknown>)
+        .filter((r) => Boolean(r.id && r.title && r.is_streamable !== false))
+        .map((r) => {
+          const userObj = (r.user || {}) as Record<string, unknown>;
+          const artworkObj = (r.artwork || {}) as Record<string, unknown>;
+          const id = String(r.id);
+          return {
+            id: `au_${id}`,
+            title: String(r.title || '').trim(),
+            artist: String(userObj.name || userObj.handle || 'Audius Artist').trim(),
+            album: String(r.genre || 'Audius Full Track').trim(),
+            coverUrl: String(artworkObj['480x480'] || artworkObj['150x150'] || artworkObj['1000x1000'] || ''),
+            previewUrl: `https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/stream`,
+            durationSec: Math.max(30, Number(r.duration || 180)),
+            category,
+            source: 'audius' as const,
+          };
+        });
+    };
+
+    const encodedTerm = encodeURIComponent(searchTerm);
+    const itunesUrl = `https://itunes.apple.com/search?term=${encodedTerm}&media=music&entity=song&limit=20`;
+    const deezerUrl = `https://api.deezer.com/search?q=${encodedTerm}`;
+    const audiusUrl = `https://discoveryprovider.audius.co/v1/tracks/search?query=${encodedTerm}`;
+
+    const steps: Array<{
+      label: string;
+      url: string;
+      parser: (d: Record<string, unknown>) => BuiltinMusicTrack[];
+      sourceOverride?: 'proxy';
+    }> = [
+      { label: 'itunes', url: itunesUrl, parser: parseItunes },
+      { label: 'deezer', url: deezerUrl, parser: parseDeezer },
+      { label: 'audius', url: audiusUrl, parser: parseAudius },
+      {
+        label: 'corsproxy-itunes',
+        url: `https://corsproxy.io/?url=${encodeURIComponent(itunesUrl)}`,
+        parser: parseItunes,
+        sourceOverride: 'proxy',
+      },
+      {
+        label: 'corsproxy-deezer',
+        url: `https://corsproxy.io/?url=${encodeURIComponent(deezerUrl)}`,
+        parser: parseDeezer,
+        sourceOverride: 'proxy',
+      },
+    ];
+
+    let tracks: BuiltinMusicTrack[] = [];
+    let resolvedSource = 'builtin';
+
+    for (let attempt = 1; attempt <= 3 && tracks.length === 0; attempt++) {
+      for (const step of steps) {
+        try {
+          const json = await fetchJsonWithTimeout(step.url, 5500);
+          const parsed = step.parser(json);
+          if (parsed.length > 0) {
+            tracks = step.sourceOverride
+              ? parsed.map((t) => ({ ...t, source: step.sourceOverride }))
+              : parsed;
+            resolvedSource = step.label;
+            break;
+          }
+        } catch {
+          // Wait 1 second before trying next fallback in chain
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+      }
     }
+
+    if (tracks.length === 0) {
+      const qLow = rawQ.toLowerCase();
+      const matched = qLow
+        ? BUILTIN_UGANDAN_SONGS.filter(
+            (s) =>
+              s.title.toLowerCase().includes(qLow) ||
+              s.artist.toLowerCase().includes(qLow) ||
+              (s.album || '').toLowerCase().includes(qLow)
+          )
+        : [];
+      tracks = matched.length > 0 ? matched : BUILTIN_UGANDAN_SONGS;
+      resolvedSource = 'builtin';
+    }
+
+    const payload = {
+      tracks,
+      query: searchTerm,
+      source: resolvedSource,
+      syncedAt: Date.now(),
+    };
+    MUSIC_CACHE.set(cacheKey, { data: payload, expiresAt: Date.now() + 5 * 60 * 1000 });
+    res.json(payload);
   });
 
   // Animated & Club Badge Sticker Packs (Football, Funny, Love, Uganda, Mirex Gold + Store Packs)

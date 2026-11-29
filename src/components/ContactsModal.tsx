@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Contact, Conversation, Message, UserPublic } from '../types/mirex';
+import { isProfileOnline } from '../lib/mediaUtils';
 import { Avatar } from './Avatar';
 
 const CONTACTS_PERMISSION_KEY = 'mirex_contacts_permission_v1';
@@ -76,6 +77,7 @@ export function ContactsModal({
   conversations = [],
   messagesByConv = {},
   peerProfiles = {},
+  directoryUsers = [],
   currentUid,
   userPublic,
   isCloudMode,
@@ -196,6 +198,26 @@ export function ContactsModal({
     toInvite.sort((a, b) => a.name.localeCompare(b.name));
     return { mirexContacts: onMirex, inviteContacts: toInvite };
   }, [filteredContacts, isOnMirex]);
+
+  const discoverableDirectoryUsers = useMemo(() => {
+    if (!isCloudMode || directoryUsers.length === 0) return [];
+    const savedUids = new Set(contacts.map((c) => c.linkedUid).filter(Boolean));
+    const q = search.trim().toLowerCase();
+    return directoryUsers
+      .filter((u) => u.uid !== currentUid && !savedUids.has(u.uid))
+      .filter(
+        (u) =>
+          !q ||
+          u.displayName.toLowerCase().includes(q) ||
+          (u.about || '').toLowerCase().includes(q)
+      )
+      .sort((a, b) => {
+        const aOn = isProfileOnline(a) ? 1 : 0;
+        const bOn = isProfileOnline(b) ? 1 : 0;
+        if (aOn !== bOn) return bOn - aOn;
+        return a.displayName.localeCompare(b.displayName);
+      });
+  }, [contacts, currentUid, directoryUsers, isCloudMode, search]);
 
   // Real shared Media, Links & Docs for the currently inspected contact
   const contactSharedStats = useMemo(() => {
@@ -908,7 +930,9 @@ export function ContactsModal({
                     </button>
                   )}
 
-                  {mirexContacts.length === 0 && inviteContacts.length === 0 ? (
+                  {mirexContacts.length === 0 &&
+                  inviteContacts.length === 0 &&
+                  discoverableDirectoryUsers.length === 0 ? (
                     <div className="p-8 text-center space-y-2.5">
                       <p className="text-sm font-semibold text-[#111B21] dark:text-[#E9EDEF]">
                         {search.trim() ? `No contacts matching "${search}"` : 'No phone contacts saved yet'}
@@ -938,7 +962,11 @@ export function ContactsModal({
                             {mirexContacts.map((c) => {
                               const profile = c.linkedUid ? peerProfiles[c.linkedUid] : undefined;
                               const displayPhoto = profile?.photoUrl || c.photoUrl;
-                              const numberLabel = c.phone || c.email || 'On Mirex';
+                              const liveOnline = isProfileOnline(profile);
+                              const numberLabel =
+                                liveOnline
+                                  ? 'Online now'
+                                  : c.phone || c.email || profile?.about || 'On Mirex';
                               return (
                                 <div
                                   key={c.id}
@@ -952,14 +980,20 @@ export function ContactsModal({
                                     <Avatar
                                       name={c.name}
                                       photoUrl={displayPhoto}
-                                      isOnline={true}
+                                      isOnline={liveOnline}
                                       size="md"
                                     />
                                     <div className="min-w-0 flex-1">
                                       <p className="text-[16px] font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
                                         {c.name}
                                       </p>
-                                      <p className="text-[13px] text-[#667781] dark:text-[#8696A0] truncate">
+                                      <p
+                                        className={`text-[13px] truncate ${
+                                          liveOnline
+                                            ? 'text-[#008069] dark:text-[#25D366] font-medium'
+                                            : 'text-[#667781] dark:text-[#8696A0]'
+                                        }`}
+                                      >
                                         {numberLabel}
                                       </p>
                                     </div>
@@ -969,6 +1003,68 @@ export function ContactsModal({
                                     type="button"
                                     onClick={async () => {
                                       await onStartChat(c);
+                                      onClose();
+                                    }}
+                                    className="px-4 py-1.5 rounded-full bg-[#25D366] hover:bg-[#1DAA61] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"
+                                  >
+                                    Chat
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Section 1B: LIVE MIREX DIRECTORY (Discover users across devices) */}
+                      {contactFilter !== 'invite' && discoverableDirectoryUsers.length > 0 && (
+                        <div>
+                          <div className="px-4 pt-3 pb-1.5 flex items-center justify-between">
+                            <p className="text-[12px] font-bold uppercase tracking-wide text-[#008069] dark:text-[#25D366]">
+                              PEOPLE ON MIREX ({discoverableDirectoryUsers.length})
+                            </p>
+                          </div>
+                          <div>
+                            {discoverableDirectoryUsers.map((person) => {
+                              const liveOnline = isProfileOnline(person);
+                              return (
+                                <div
+                                  key={person.uid}
+                                  className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229] transition-colors"
+                                >
+                                  <div className="flex items-center gap-3.5 flex-1 min-w-0">
+                                    <Avatar
+                                      name={person.displayName}
+                                      photoUrl={person.photoUrl}
+                                      isOnline={liveOnline}
+                                      size="md"
+                                    />
+                                    <div className="min-w-0 flex-1">
+                                      <p className="text-[16px] font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
+                                        {person.displayName}
+                                      </p>
+                                      <p
+                                        className={`text-[13px] truncate ${
+                                          liveOnline
+                                            ? 'text-[#008069] dark:text-[#25D366] font-medium'
+                                            : 'text-[#667781] dark:text-[#8696A0]'
+                                        }`}
+                                      >
+                                        {liveOnline ? 'Online now' : person.about || 'On Mirex'}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const created = await onAddContact({
+                                        name: person.displayName,
+                                        linkedUid: person.uid,
+                                        photoUrl: person.photoUrl,
+                                        source: 'directory',
+                                      });
+                                      await onStartChat(created);
                                       onClose();
                                     }}
                                     className="px-4 py-1.5 rounded-full bg-[#25D366] hover:bg-[#1DAA61] text-white text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors"

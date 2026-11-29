@@ -193,6 +193,8 @@ export function useRewardsAndWorld(params: {
   const [allFootballNews, setAllFootballNews] = useState<LiveNewsItem[]>([]);
   const [breakingBanner, setBreakingBanner] = useState<LiveNewsItem | null>(null);
   const [footballSyncedAt, setFootballSyncedAt] = useState<number>(0);
+  const [footballApiError, setFootballApiError] = useState<string>('');
+  const [standingsApiError, setStandingsApiError] = useState<string>('');
   const [unreadTransferAlertCount, setUnreadTransferAlertCount] = useState<number>(0);
   const [transferPushEnabled, setTransferPushEnabled] = useState<boolean>(() => {
     try {
@@ -236,14 +238,37 @@ export function useRewardsAndWorld(params: {
         fetch(`/api/football/live-data?league=${encodeURIComponent(targetLeague)}`),
         fetch('/api/football/transfers'),
       ]);
-      if (liveResp.ok) {
-        const liveData = (await liveResp.json()) as {
-          liveMatches?: LiveMatchItem[];
-          upcomingMatches?: LiveMatchItem[];
-          finishedMatches?: LiveMatchItem[];
-          standings?: LiveStandingItem[];
-          syncedAt?: number;
-        };
+      let liveData: {
+        liveMatches?: LiveMatchItem[];
+        upcomingMatches?: LiveMatchItem[];
+        finishedMatches?: LiveMatchItem[];
+        standings?: LiveStandingItem[];
+        standingsError?: string;
+        apiError?: string;
+        syncedAt?: number;
+      } = {};
+      try {
+        liveData = (await liveResp.json()) as typeof liveData;
+      } catch {
+        liveData = {};
+      }
+
+      if (!liveResp.ok) {
+        const isStaticMissing = liveResp.status === 404 && !liveData.apiError;
+        setFootballApiError(
+          liveData.apiError ||
+            (isStaticMissing
+              ? 'Live football API server is not connected on this static host.'
+              : `API-Football request failed (HTTP ${liveResp.status})`)
+        );
+        setLiveMatches([]);
+        setUpcomingMatches([]);
+        setFinishedMatches([]);
+        setStandings(liveData.standings || []);
+        setStandingsApiError(liveData.standingsError || '');
+      } else {
+        setFootballApiError(liveData.apiError || '');
+        setStandingsApiError(liveData.standingsError || '');
         const enrichMatch = (m: LiveMatchItem): LiveMatchItem => ({
           ...m,
           league: m.leagueName || m.league || 'Football',
@@ -254,7 +279,7 @@ export function useRewardsAndWorld(params: {
           awayShort: m.awayShort || m.awayTeam.slice(0, 3).toUpperCase(),
         });
 
-        setLiveMatches((liveData.liveMatches || []).map(enrichMatch));
+        setLiveMatches((liveData.liveMatches || []).filter((m) => m.status === 'LIVE').map(enrichMatch));
         setUpcomingMatches((liveData.upcomingMatches || []).map(enrichMatch));
         setFinishedMatches((liveData.finishedMatches || []).map(enrichMatch));
         setStandings(liveData.standings || []);
@@ -300,8 +325,10 @@ export function useRewardsAndWorld(params: {
           }
         }
       }
-    } catch {
-      // Keep last known live data quietly
+    } catch (err: unknown) {
+      setFootballApiError(
+        err instanceof Error ? err.message : 'Unable to reach live football API server.'
+      );
     }
   }, [standingsLeague]);
 
@@ -309,7 +336,7 @@ export function useRewardsAndWorld(params: {
     void refreshLiveFootball();
     const timer = window.setInterval(() => {
       void refreshLiveFootball();
-    }, 20_000);
+    }, 60_000);
     return () => window.clearInterval(timer);
   }, [refreshLiveFootball]);
 
@@ -338,20 +365,73 @@ export function useRewardsAndWorld(params: {
     setUnreadTransferAlertCount(0);
   }, []);
 
-  // 2. Daily 9 AM Quiz Fetch
+  // 2. Daily 9 AM Quiz Fetch (with deterministic static-host fallback for Netlify)
   const fetchDailyQuiz = useCallback(async () => {
     setQuizLoading(true);
     setQuizError('');
     try {
       const r = await fetch('/api/quiz/daily');
-      const d = (await r.json()) as DailyQuizQuestion & { error?: string };
-      if (!r.ok || !d.question) {
-        setQuizError(d.error || 'Could not load today’s live quiz.');
-      } else {
-        setDailyQuiz(d);
+      const contentType = r.headers.get('content-type') || '';
+      if (r.ok && contentType.includes('application/json')) {
+        const d = (await r.json()) as DailyQuizQuestion & { error?: string };
+        if (d.question) {
+          setDailyQuiz(d);
+          return;
+        }
       }
+      // Static hosting fallback (Netlify): deterministic daily question by UTC date
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const pool: Array<Pick<DailyQuizQuestion, 'question' | 'options' | 'correctIndex' | 'category' | 'explanation'>> = [
+        {
+          question: 'Which Ugandan club won the most Uganda Premier League titles in history?',
+          options: ['SC Villa', 'KCCA FC', 'Express FC', 'Vipers SC'],
+          correctIndex: 0,
+          category: 'Uganda Premier League',
+          explanation: 'SC Villa (Jogoos) hold the all-time Uganda Premier League title record.',
+        },
+        {
+          question: 'Who is the all-time top goalscorer in the UEFA Champions League?',
+          options: ['Lionel Messi', 'Cristiano Ronaldo', 'Robert Lewandowski', 'Karim Benzema'],
+          correctIndex: 1,
+          category: 'UEFA Champions League',
+          explanation: 'Cristiano Ronaldo leads the all-time UEFA Champions League scoring chart.',
+        },
+        {
+          question: 'Which club completed an unbeaten Premier League season in 2003–04 ("The Invincibles")?',
+          options: ['Manchester United', 'Chelsea', 'Arsenal', 'Liverpool'],
+          correctIndex: 2,
+          category: 'Premier League',
+          explanation: 'Arsenal went all 38 Premier League matches unbeaten in 2003–04.',
+        },
+        {
+          question: 'Which nation won the most FIFA World Cup tournaments?',
+          options: ['Germany', 'Argentina', 'Italy', 'Brazil'],
+          correctIndex: 3,
+          category: 'FIFA World Cup',
+          explanation: 'Brazil has lifted the FIFA World Cup trophy 5 times.',
+        },
+        {
+          question: 'Which stadium is home to Vipers SC in Uganda?',
+          options: ["St. Mary's Stadium-Kitende", 'Lugogo Stadium', 'Wankulukuku', 'Namboole'],
+          correctIndex: 0,
+          category: 'Uganda Premier League',
+          explanation: "Vipers SC play their home matches at St. Mary's Stadium in Kitende.",
+        },
+      ];
+      const daySeed = todayKey.split('-').reduce((sum, part) => sum + Number(part || 0), 0);
+      const pick = pool[daySeed % pool.length];
+      const nextMidnight = new Date();
+      nextMidnight.setUTCHours(24, 9, 0, 0);
+      setDailyQuiz({
+        ...pick,
+        dateKey: todayKey,
+        sourceLabel: 'Mirex Daily Quiz',
+        sourceUrl: '',
+        unlockLabel: 'Daily 9:00 AM',
+        nextUnlockMs: nextMidnight.getTime(),
+      });
     } catch {
-      setQuizError('Unable to fetch daily quiz right now.');
+      setQuizError('Unable to load daily quiz right now.');
     } finally {
       setQuizLoading(false);
     }
@@ -1230,6 +1310,8 @@ export function useRewardsAndWorld(params: {
     allFootballNews,
     breakingBanner,
     footballSyncedAt,
+    footballApiError,
+    standingsApiError,
     unreadTransferAlertCount,
     transferPushEnabled,
     refreshLiveFootball,

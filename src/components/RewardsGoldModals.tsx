@@ -737,6 +737,11 @@ export const MirexGoldModal: React.FC<MirexGoldModalProps> = ({
           displayName,
         }),
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setErrorMsg('Mobile Money checkout requires the Mirex payment backend server.');
+        return;
+      }
       const data = (await resp.json()) as {
         referenceId?: string;
         message?: string;
@@ -769,6 +774,11 @@ export const MirexGoldModal: React.FC<MirexGoldModalProps> = ({
     setErrorMsg('');
     try {
       const resp = await fetch(`/api/payments/momo/status/${encodeURIComponent(pendingRef)}`);
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setErrorMsg('Mobile Money verification server unavailable on this host.');
+        return;
+      }
       const data = (await resp.json()) as { status?: string; error?: string };
       if (!resp.ok) {
         setErrorMsg(data.error || 'Verification failed.');

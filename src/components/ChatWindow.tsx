@@ -80,12 +80,12 @@ import type {
   Conversation,
   ConversationMember,
   GroupFanAward,
+  LiveMatchItem,
   Message,
   UserPublic,
   WeeklyFanRank,
 } from '../types/mirex';
 import {
-  MATCH_FIXTURES,
   findTeamGroupByTitle,
   getTeamFanSeedMessages,
 } from '../data/footballData';
@@ -118,6 +118,7 @@ interface ChatWindowProps {
   onSignIn?: () => void;
   onChangeWallpaper?: (theme: ChatWallpaperTheme) => void;
   onDraftChange: (convId: string, text: string) => void;
+  onOpenMusic?: () => void;
   onToggleArchive?: (convId: string) => void;
   onTogglePin?: (convId: string) => void;
   onToggleMute?: (convId: string) => void;
@@ -721,6 +722,7 @@ export function ChatWindow({
   onClaimFanAward,
   onOpenGoldModal,
   onNotify,
+  onOpenMusic,
 }: ChatWindowProps) {
   const music = useMusic();
   const [showEmojis, setShowEmojis] = useState(false);
@@ -818,6 +820,50 @@ export function ChatWindow({
   const [showDisappearingModal, setShowDisappearingModal] = useState(false);
   const [showPermissionsModal, setShowPermissionsModal] = useState(false);
   const [showLiveScoresModal, setShowLiveScoresModal] = useState(false);
+  const [chatLiveMatches, setChatLiveMatches] = useState<LiveMatchItem[]>([]);
+  const [chatLiveLoading, setChatLiveLoading] = useState(false);
+  const [chatLiveError, setChatLiveError] = useState('');
+
+  useEffect(() => {
+    if (!showLiveScoresModal) return;
+    let active = true;
+    setChatLiveLoading(true);
+    setChatLiveError('');
+    void fetch('/api/football/live-data')
+      .then(async (r) => {
+        const contentType = r.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          if (active) setChatLiveError('Live football API backend is not active on this static host.');
+          return;
+        }
+        const d = (await r.json()) as {
+          liveMatches?: LiveMatchItem[];
+          finishedMatches?: LiveMatchItem[];
+          upcomingMatches?: LiveMatchItem[];
+          apiError?: string;
+        };
+        if (!active) return;
+        if (!r.ok || d.apiError) {
+          setChatLiveError(d.apiError || `API-Football HTTP ${r.status}`);
+        }
+        const combined = [
+          ...(d.liveMatches || []).filter((m) => m.status === 'LIVE'),
+          ...(d.finishedMatches || []),
+          ...(d.upcomingMatches || []),
+        ].slice(0, 12);
+        setChatLiveMatches(combined);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        setChatLiveError(err instanceof Error ? err.message : 'Failed to load live scores');
+      })
+      .finally(() => {
+        if (active) setChatLiveLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [showLiveScoresModal]);
   const [groupPrefsMap, setGroupPrefsMap] = useState<
     Record<
       string,
@@ -871,7 +917,9 @@ export function ChatWindow({
   useEffect(() => {
     let active = true;
     fetch('/api/stickers/catalog')
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) =>
+        r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null
+      )
       .then((data: { packs?: StickerPackItem[] } | null) => {
         if (active && data?.packs && Array.isArray(data.packs) && data.packs.length > 0) {
           setStickerPacks(data.packs);
@@ -894,7 +942,9 @@ export function ChatWindow({
     let active = true;
     const timer = window.setTimeout(() => {
       fetch(`/api/stickers/search?q=${encodeURIComponent(q)}`)
-        .then((r) => (r.ok ? r.json() : null))
+        .then((r) =>
+          r.ok && (r.headers.get('content-type') || '').includes('application/json') ? r.json() : null
+        )
         .then((data: { stickers?: AnimatedStickerItem[] } | null) => {
           if (active && data?.stickers) {
             setStickerSearchResults(data.stickers);
@@ -1107,12 +1157,17 @@ export function ChatWindow({
           recentMessages: buildRecentTranscript(),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        suggestions?: string[];
-        error?: string;
-      };
-      if (!res.ok) {
-        setAiError(data.error || 'Could not load AI reply suggestions.');
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await res.json().catch(() => ({}))) as { suggestions?: string[]; error?: string })
+        : {};
+      if (!res.ok || !contentType.includes('application/json')) {
+        setAiError(
+          data.error ||
+            (res.status === 404
+              ? 'Mirex AI requires the Node API server (unavailable on static hosting).'
+              : 'Could not load AI reply suggestions.')
+        );
         return;
       }
       setAiReplies(Array.isArray(data.suggestions) ? data.suggestions : []);
@@ -1147,12 +1202,17 @@ export function ChatWindow({
           action,
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        rewritten?: string;
-        error?: string;
-      };
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await res.json().catch(() => ({}))) as { rewritten?: string; error?: string })
+        : {};
       if (!res.ok || !data.rewritten) {
-        setAiError(data.error || 'Could not rewrite draft.');
+        setAiError(
+          data.error ||
+            (res.status === 404
+              ? 'Mirex AI requires the Node API server (unavailable on static hosting).'
+              : 'Could not rewrite draft.')
+        );
         return;
       }
       onDraftChange(conversation.id, data.rewritten);
@@ -1176,13 +1236,21 @@ export function ChatWindow({
           recentMessages: buildRecentTranscript(),
         }),
       });
-      const data = (await res.json().catch(() => ({}))) as {
-        summary?: string;
-        actionItems?: string[];
-        error?: string;
-      };
+      const contentType = res.headers.get('content-type') || '';
+      const data = contentType.includes('application/json')
+        ? ((await res.json().catch(() => ({}))) as {
+            summary?: string;
+            actionItems?: string[];
+            error?: string;
+          })
+        : {};
       if (!res.ok || !data.summary) {
-        setAiError(data.error || 'Could not summarize this chat.');
+        setAiError(
+          data.error ||
+            (res.status === 404
+              ? 'Mirex AI requires the Node API server (unavailable on static hosting).'
+              : 'Could not summarize this chat.')
+        );
         setShowAiAssist(true);
         return;
       }
@@ -2433,9 +2501,15 @@ export function ChatWindow({
           <div className="flex items-center gap-0.5 shrink-0 relative">
             <button
               type="button"
-              onClick={() => music.openFullPlayer()}
-              aria-label="Open music player"
-              title="Play music while chatting"
+              onClick={() => {
+                if (onOpenMusic) {
+                  onOpenMusic();
+                } else {
+                  music.openFullPlayer();
+                }
+              }}
+              aria-label="Back to Music player"
+              title="Tap to go back to Music to see player and stop/pause song"
               className={`relative min-w-[38px] min-h-[38px] rounded-full flex items-center justify-center transition-colors cursor-pointer ${
                 music.isPlaying
                   ? 'text-[#008069] dark:text-[#25D366] bg-[#D8FDD2]/60 dark:bg-[#005C4B]/40'
@@ -6834,60 +6908,73 @@ export function ChatWindow({
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
-              {MATCH_FIXTURES.slice(0, 6).map((fx) => (
-                <div
-                  key={fx.id}
-                  className="p-3 rounded-xl bg-[#F0F2F5] dark:bg-[#111B21] border border-black/5 dark:border-white/5 space-y-2"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-semibold text-[#008069] dark:text-[#25D366]">
-                      {fx.competition}
-                    </span>
-                    <span
-                      className={`font-bold ${
-                        fx.status === 'live'
-                          ? 'text-rose-600 dark:text-rose-400'
-                          : 'text-[#667781] dark:text-[#8696A0]'
-                      }`}
-                    >
-                      {fx.status === 'live' ? `LIVE · ${fx.minute || 75}'` : `${fx.date} · ${fx.time}`}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
-                      {fx.homeTeam} vs {fx.awayTeam}
-                    </span>
-                    <span className="text-sm font-extrabold text-[#111B21] dark:text-[#E9EDEF] tabular-nums shrink-0">
-                      {fx.score}
-                    </span>
-                  </div>
-                  {fx.liveEvents && fx.liveEvents.length > 0 && (
-                    <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
-                      ⚽ {fx.liveEvents.join(' · ')}
-                    </p>
-                  )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const summary = `⚽ ${fx.competition} (${
-                        fx.status === 'live' ? `LIVE ${fx.minute || 75}'` : fx.date
-                      })\n${fx.homeTeam} ${fx.score} ${fx.awayTeam}${
-                        fx.liveEvents?.length ? `\nScorers: ${fx.liveEvents.join(', ')}` : ''
-                      }`;
-                      setShowLiveScoresModal(false);
-                      playSoftTone('send');
-                      await onSendMessage(conversation.id, {
-                        type: 'text',
-                        text: summary,
-                      });
-                    }}
-                    className="w-full h-8 rounded-lg bg-[#25D366] text-[#053322] text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-95 cursor-pointer"
-                  >
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Post score to {conversation.title}</span>
-                  </button>
+              {chatLiveLoading ? (
+                <div className="p-6 text-center text-xs text-[#667781] dark:text-[#8696A0]">
+                  Loading real live scores from API-Football...
                 </div>
-              ))}
+              ) : chatLiveError ? (
+                <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800/40 text-xs text-rose-700 dark:text-rose-200">
+                  {chatLiveError}
+                </div>
+              ) : chatLiveMatches.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#667781] dark:text-[#8696A0]">
+                  No Live Matches right now.
+                </div>
+              ) : (
+                chatLiveMatches.map((fx) => {
+                  const scoreText =
+                    fx.status === 'UPCOMING' ? 'VS' : `${fx.homeScore} - ${fx.awayScore}`;
+                  return (
+                    <div
+                      key={fx.id}
+                      className="p-3 rounded-xl bg-[#F0F2F5] dark:bg-[#111B21] border border-black/5 dark:border-white/5 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-semibold text-[#008069] dark:text-[#25D366]">
+                          {fx.leagueName}
+                        </span>
+                        <span
+                          className={`font-bold ${
+                            fx.status === 'LIVE'
+                              ? 'text-rose-600 dark:text-rose-400'
+                              : 'text-[#667781] dark:text-[#8696A0]'
+                          }`}
+                        >
+                          {fx.status === 'LIVE'
+                            ? `LIVE · ${fx.minute || 'LIVE'}`
+                            : `${fx.status} · ${fx.minute || formatMessageTime(new Date(fx.kickoffIso).getTime())}`}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
+                          {fx.homeTeam} vs {fx.awayTeam}
+                        </span>
+                        <span className="text-sm font-extrabold text-[#111B21] dark:text-[#E9EDEF] tabular-nums shrink-0">
+                          {scoreText}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const summary = `⚽ ${fx.leagueName} (${
+                            fx.status === 'LIVE' ? `LIVE ${fx.minute}` : fx.status
+                          })\n${fx.homeTeam} ${scoreText} ${fx.awayTeam}`;
+                          setShowLiveScoresModal(false);
+                          playSoftTone('send');
+                          await onSendMessage(conversation.id, {
+                            type: 'text',
+                            text: summary,
+                          });
+                        }}
+                        className="w-full h-8 rounded-lg bg-[#25D366] text-[#053322] text-xs font-bold flex items-center justify-center gap-1.5 hover:brightness-95 cursor-pointer"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        <span>Post score to {conversation.title}</span>
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
 
             {onOpenFootballLive && (

@@ -441,6 +441,206 @@ export function playSoftTone(kind: 'ring' | 'send' | 'receive' | 'end'): void {
   }
 }
 
+function scheduleGoalCelebration(ctx: AudioContext): void {
+  const now = ctx.currentTime + 0.02;
+
+  // Dynamics compressor + high master gain so the goal sound is loud, rich, and distortion-free
+  const compressor = ctx.createDynamicsCompressor();
+  compressor.threshold.setValueAtTime(-14, now);
+  compressor.knee.setValueAtTime(12, now);
+  compressor.ratio.setValueAtTime(6, now);
+  compressor.attack.setValueAtTime(0.003, now);
+  compressor.release.setValueAtTime(0.2, now);
+
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0.85, now);
+  master.connect(compressor);
+  compressor.connect(ctx.destination);
+
+  // 1. Stadium Goal Horn / Brass Blast chord (F4 + C5 + F5)
+  const hornFreqs = [349.23, 523.25, 698.46];
+  hornFreqs.forEach((freq, idx) => {
+    const osc = ctx.createOscillator();
+    const filter = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+
+    osc.type = idx === 1 ? 'sawtooth' : 'triangle';
+    osc.frequency.setValueAtTime(freq, now);
+    osc.detune.setValueAtTime(idx === 0 ? -6 : idx === 2 ? 6 : 0, now);
+
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, now);
+    filter.frequency.exponentialRampToValueAtTime(3800, now + 0.14);
+    filter.frequency.exponentialRampToValueAtTime(1600, now + 0.68);
+
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.28, now + 0.04);
+    g.gain.setValueAtTime(0.26, now + 0.42);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + 0.72);
+
+    osc.connect(filter);
+    filter.connect(g);
+    g.connect(master);
+
+    osc.start(now);
+    osc.stop(now + 0.75);
+  });
+
+  // 2. High-energy ascending stadium fanfare chime (C5 -> E5 -> G5 -> C6 -> E6)
+  const fanfare = [
+    { f: 523.25, t: 0.12, d: 0.16, peak: 0.34 },
+    { f: 659.25, t: 0.24, d: 0.16, peak: 0.36 },
+    { f: 783.99, t: 0.36, d: 0.18, peak: 0.40 },
+    { f: 1046.5, t: 0.50, d: 0.42, peak: 0.48 },
+    { f: 1318.51, t: 0.66, d: 0.55, peak: 0.44 },
+  ];
+
+  fanfare.forEach(({ f, t, d, peak }) => {
+    const osc = ctx.createOscillator();
+    const shimmer = ctx.createOscillator();
+    const g = ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(f, now + t);
+
+    shimmer.type = 'sine';
+    shimmer.frequency.setValueAtTime(f * 2, now + t);
+
+    const shimmerGain = ctx.createGain();
+    shimmerGain.gain.setValueAtTime(0.28, now + t);
+
+    g.gain.setValueAtTime(0.0001, now + t);
+    g.gain.exponentialRampToValueAtTime(peak, now + t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + t + d);
+
+    osc.connect(g);
+    shimmer.connect(shimmerGain);
+    shimmerGain.connect(g);
+    g.connect(master);
+
+    osc.start(now + t);
+    shimmer.start(now + t);
+    osc.stop(now + t + d + 0.03);
+    shimmer.stop(now + t + d + 0.03);
+  });
+
+  // 3. Stadium crowd roar swell (filtered noise)
+  try {
+    const durationSec = 1.35;
+    const bufferSize = Math.floor(ctx.sampleRate * durationSec);
+    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = noiseBuffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = noiseBuffer;
+
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = 'bandpass';
+    bandpass.Q.setValueAtTime(1.1, now);
+    bandpass.frequency.setValueAtTime(650, now);
+    bandpass.frequency.exponentialRampToValueAtTime(2200, now + 0.45);
+    bandpass.frequency.exponentialRampToValueAtTime(850, now + durationSec);
+
+    const noiseGain = ctx.createGain();
+    noiseGain.gain.setValueAtTime(0.0001, now);
+    noiseGain.gain.linearRampToValueAtTime(0.32, now + 0.18);
+    noiseGain.gain.setValueAtTime(0.28, now + 0.65);
+    noiseGain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+    noise.connect(bandpass);
+    bandpass.connect(noiseGain);
+    noiseGain.connect(master);
+
+    noise.start(now);
+    noise.stop(now + durationSec + 0.02);
+  } catch {
+    // Ignore buffer errors
+  }
+}
+
+export function playGoalCelebrationSound(): void {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          scheduleGoalCelebration(ctx);
+        })
+        .catch(() => {});
+      return;
+    }
+    scheduleGoalCelebration(ctx);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+function scheduleKickoffWhistle(ctx: AudioContext): void {
+  const now = ctx.currentTime + 0.02;
+  const master = ctx.createGain();
+  master.gain.setValueAtTime(0.55, now);
+  master.connect(ctx.destination);
+
+  const blasts = [
+    { start: 0, dur: 0.22 },
+    { start: 0.28, dur: 0.42 },
+  ];
+
+  blasts.forEach(({ start, dur }) => {
+    const osc = ctx.createOscillator();
+    const lfo = ctx.createOscillator();
+    const lfoGain = ctx.createGain();
+    const g = ctx.createGain();
+
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(2780, now + start);
+
+    lfo.type = 'sine';
+    lfo.frequency.setValueAtTime(36, now + start);
+    lfoGain.gain.setValueAtTime(140, now + start);
+
+    lfo.connect(lfoGain);
+    lfoGain.connect(osc.frequency);
+
+    g.gain.setValueAtTime(0.0001, now + start);
+    g.gain.exponentialRampToValueAtTime(0.45, now + start + 0.02);
+    g.gain.setValueAtTime(0.42, now + start + dur - 0.05);
+    g.gain.exponentialRampToValueAtTime(0.0001, now + start + dur);
+
+    osc.connect(g);
+    g.connect(master);
+
+    osc.start(now + start);
+    lfo.start(now + start);
+    osc.stop(now + start + dur + 0.02);
+    lfo.stop(now + start + dur + 0.02);
+  });
+}
+
+export function playKickoffWhistleSound(): void {
+  try {
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          scheduleKickoffWhistle(ctx);
+        })
+        .catch(() => {});
+      return;
+    }
+    scheduleKickoffWhistle(ctx);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
 let activeCallLoopInterval: number | null = null;
 let activeCallAudioEl: HTMLAudioElement | null = null;
 let activeCallVibrateInterval: number | null = null;
@@ -626,7 +826,8 @@ export function showIncomingCallNotification(params: {
           body,
           tag,
           requireInteraction: true,
-          icon: '/favicon.ico',
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
           actions: [
             { action: 'accept', title: 'Accept' },
             { action: 'decline', title: 'Decline' },

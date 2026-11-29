@@ -96,269 +96,49 @@ export interface TeamChatGroup {
 
 export const FOOTBALL_HERO_IMAGE = '/src/assets/images/football_stadium_hero_1795698504153.jpg';
 
-export const LIVE_TICKERS = [
-  'UPL LIVE: KCCA FC 2 - 1 Vipers SC at MTN Omondi Stadium, Lugogo',
-  'PREMIER LEAGUE: Arsenal lead the table on 28 points ahead of Sunday clash with Man City',
-  'CHAMPIONS LEAGUE: Real Madrid 3 - 1 Bayern Munich at Santiago Bernabéu (FT)',
-  'AFRICAN ICONS: Allan Okello & Uganda Cranes intensify AFCON qualifying preparations',
-  'WORLD SEARCH: Search any current star, past legend, match highlights, or club worldwide in Football Hub',
-];
+export const LIVE_TICKERS: string[] = [];
 
-export const FOOTBALL_NEWS: NewsItem[] = [
-  {
-    id: 'n_1',
-    title: 'Arsenal Extend Premier League Lead to 28 Points Ahead of Man City Showdown',
-    summary:
-      'Mikel Arteta’s side arrive at the weekend top of the table with a +18 goal difference as Bukayo Saka and Martin Ødegaard hit peak form.',
-    fullContent: [
-      'Arsenal head into the Emirates Stadium clash sitting proudly atop the Premier League standings on 28 points after nine wins in their opening eleven league fixtures.',
-      'Bukayo Saka and Martin Ødegaard have orchestrated a relentless attacking rhythm on the right flank, while William Saliba and Gabriel Magalhães continue to anchor the division’s sharpest defensive unit.',
-      'For supporters across Kampala and worldwide, Sunday’s showdown against Manchester City promises a high-stakes tactical battle between Mikel Arteta and Pep Guardiola that could define the title pace heading into December.'
-    ],
-    keyHighlights: [
-      'Arsenal sit 1st with 28 pts (+18 GD)',
-      'Bukayo Saka: 9 goals & 7 assists in league play',
-      'Next up: Arsenal vs Manchester City · Sun 19:30 EAT',
-    ],
-    source: 'Sky Sports',
-    time: 'Just now',
-    category: 'Premier League',
-    team: 'Arsenal FC',
-    image: '/src/assets/images/football_stadium_hero_1795698504153.jpg',
-  },
-  {
-    id: 'n_2',
-    title: 'Liverpool Stun Manchester United 4-0 at Anfield in Historic Rivalry Masterclass',
-    summary:
-      'Mohamed Salah struck twice and dictated every counter-attack under the Anfield lights as Liverpool dismantled United.',
-    fullContent: [
-      'Under bright Anfield floodlights, Liverpool produced one of their most clinical rivalry performances in recent memory with a commanding 4-0 triumph over Manchester United.',
-      'Mohamed Salah led from the front with two signature left-foot finishes and a pinpoint assist, extending his remarkable record in English football’s fiercest fixture.',
-      'The victory keeps Liverpool firmly inside the top four in the Premier League while also maintaining their perfect 100% start in the Champions League league phase.'
-    ],
-    keyHighlights: [
-      'Mohamed Salah scored twice under the Anfield lights',
-      'Liverpool remain unbeaten in Europe (15 pts from 5 matches)',
-      'Next up: Liverpool vs West Ham at Anfield',
-    ],
-    source: 'BBC Sport',
-    time: '18 mins ago',
-    category: 'Matchday Review',
-    team: 'Liverpool FC',
-    image: '/src/assets/images/football_match_derby_1795698505442.jpg',
-  },
-  {
-    id: 'n_3',
-    title: 'Lugogo Roars as KCCA FC Edge Vipers SC in Thrilling Uganda Premier League Clash',
-    summary:
-      'High-tempo Kampala derby action ends with crucial title points as packed home supporters celebrate a dramatic late display.',
-    fullContent: [
-      'MTN Omondi Stadium in Lugogo was electric from the opening whistle as KCCA FC and Vipers SC renewed Uganda Premier League football’s fiercest modern rivalry.',
-      'Allan Okello fired Vipers ahead in the 19th minute with a trademark curled free kick, before Arafat Usama levelled before half-time and Mugume struck a 77th-minute winner to send the Kasasiro Boys faithful into raptures.',
-      'With KCCA moving to 23 points at the summit and Vipers close behind on 21, the Uganda Premier League title race is shaping up to be one of the tightest in years.'
-    ],
-    keyHighlights: [
-      'KCCA FC 2 - 1 Vipers SC at MTN Omondi Stadium, Lugogo',
-      'Goals: Okello (19’), Usama (41’), Mugume (77’)',
-      'KCCA lead UPL table on 23 points; Vipers 2nd with 21',
-    ],
-    source: 'Kampala Daily',
-    time: '42 mins ago',
-    category: 'Uganda Premier League',
-    team: 'KCCA FC',
-    image: '/src/assets/images/football_kampala_stadium_1795698505495.jpg',
-  },
-  {
-    id: 'n_4',
-    title: 'Champions League Nights: Real Madrid & Barcelona Light Up European Knockout Race',
-    summary:
-      'Kylian Mbappé, Vinícius Júnior, and Lamine Yamal continue to set the standard across Europe’s biggest floodlit stages.',
-    fullContent: [
-      'Spain’s two giants remain locked at the top of La Liga and in commanding form across the Champions League league phase.',
-      'At the Santiago Bernabéu, Kylian Mbappé, Vinícius Júnior, and Jude Bellingham powered Real Madrid to a 3-1 victory over Bayern Munich in a classic European heavyweight clash.',
-      'Meanwhile in Catalonia, 18-year-old sensation Lamine Yamal and Raphinha inspired FC Barcelona to a fluent 2-0 home display against Atlético Madrid.'
-    ],
-    keyHighlights: [
-      'Real Madrid 3 - 1 Bayern Munich (FT at Bernabéu)',
-      'FC Barcelona 2 - 0 Atlético Madrid (Lamine Yamal & Raphinha)',
-      'Mbappé leads La Liga scorers with 11 goals',
-    ],
-    source: 'ESPN FC',
-    time: '2 hours ago',
-    category: 'Champions League',
-    team: 'Real Madrid',
-    image: '/src/assets/images/football_europe_night_1795698504546.jpg',
-  },
-];
+export const FOOTBALL_NEWS: NewsItem[] = [];
 
-export const MATCH_FIXTURES: MatchFixture[] = [
-  {
-    id: 'f_live_1',
-    homeTeam: 'KCCA FC',
-    awayTeam: 'Vipers SC',
-    homeShort: 'KCC',
-    awayShort: 'VIP',
-    date: 'Live Today',
-    time: 'LIVE',
-    stadium: 'MTN Omondi Stadium, Lugogo',
-    competition: 'Uganda Premier League',
-    status: 'live',
-    score: '2 - 1',
-    minute: 84,
-    liveEvents: ['19’ Okello (VIP)', '41’ Usama (KCC)', '77’ Mugume (KCC)'],
-  },
-  {
-    id: 'f_live_2',
-    homeTeam: 'FC Barcelona',
-    awayTeam: 'Atlético Madrid',
-    homeShort: 'BAR',
-    awayShort: 'ATM',
-    date: 'Live Today',
-    time: 'LIVE',
-    stadium: 'Spotify Camp Nou, Barcelona',
-    competition: 'La Liga',
-    status: 'live',
-    score: '2 - 0',
-    minute: 67,
-    liveEvents: ['24’ Lamine Yamal', '58’ Raphinha'],
-  },
-  {
-    id: 'f_1',
-    homeTeam: 'Arsenal',
-    awayTeam: 'Manchester City',
-    homeShort: 'ARS',
-    awayShort: 'MCI',
-    date: 'Sun 29 Nov',
-    time: '19:30 EAT',
-    stadium: 'Emirates Stadium, London',
-    competition: 'Premier League',
-    status: 'upcoming',
-    score: 'VS',
-  },
-  {
-    id: 'f_2',
-    homeTeam: 'Liverpool',
-    awayTeam: 'West Ham United',
-    homeShort: 'LIV',
-    awayShort: 'WHU',
-    date: 'Sat 28 Nov',
-    time: '18:00 EAT',
-    stadium: 'Anfield, Liverpool',
-    competition: 'Premier League',
-    status: 'upcoming',
-    score: 'VS',
-  },
-  {
-    id: 'f_3',
-    homeTeam: 'Real Madrid',
-    awayTeam: 'Bayern Munich',
-    homeShort: 'RMA',
-    awayShort: 'BAY',
-    date: 'Full Time',
-    time: 'FT',
-    stadium: 'Santiago Bernabéu, Madrid',
-    competition: 'Champions League',
-    status: 'ft',
-    score: '3 - 1',
-  },
-  {
-    id: 'f_4',
-    homeTeam: 'Manchester United',
-    awayTeam: 'Crystal Palace',
-    homeShort: 'MUN',
-    awayShort: 'CRY',
-    date: 'Sat 28 Nov',
-    time: '15:30 EAT',
-    stadium: 'Old Trafford, Manchester',
-    competition: 'Premier League',
-    status: 'upcoming',
-    score: 'VS',
-  },
-];
+export const MATCH_FIXTURES: MatchFixture[] = [];
 
 export type LeagueKey = 'premier_league' | 'la_liga' | 'champions_league' | 'upl';
 
 export const LEAGUE_META: Record<
   LeagueKey,
-  { label: string; region: string; season: string; rows: TableRow[]; scorers: TopScorerRow[] }
+  { apiCode: string; label: string; region: string; season: string; rows: TableRow[]; scorers: TopScorerRow[] }
 > = {
   premier_league: {
+    apiCode: 'eng.1',
     label: 'Premier League',
     region: 'England',
-    season: '2026/27',
-    rows: [
-      { position: 1, team: 'Arsenal', played: 11, won: 9, drawn: 1, lost: 1, goalsDiff: '+18', points: 28, form: ['W', 'W', 'W', 'D', 'W'] },
-      { position: 2, team: 'Chelsea', played: 11, won: 8, drawn: 2, lost: 1, goalsDiff: '+14', points: 26, form: ['W', 'D', 'W', 'W', 'W'] },
-      { position: 3, team: 'Manchester City', played: 11, won: 7, drawn: 1, lost: 3, goalsDiff: '+15', points: 22, form: ['W', 'L', 'W', 'W', 'D'] },
-      { position: 4, team: 'Liverpool', played: 11, won: 6, drawn: 3, lost: 2, goalsDiff: '+12', points: 21, form: ['D', 'W', 'W', 'D', 'W'] },
-      { position: 5, team: 'Tottenham Hotspur', played: 11, won: 4, drawn: 3, lost: 4, goalsDiff: '+6', points: 15, form: ['L', 'W', 'D', 'L', 'W'] },
-      { position: 6, team: 'Aston Villa', played: 11, won: 4, drawn: 2, lost: 5, goalsDiff: '-2', points: 14, form: ['W', 'L', 'D', 'W', 'L'] },
-      { position: 7, team: 'Newcastle United', played: 11, won: 3, drawn: 4, lost: 4, goalsDiff: '-1', points: 13, form: ['D', 'D', 'W', 'L', 'D'] },
-      { position: 8, team: 'Manchester United', played: 11, won: 2, drawn: 2, lost: 7, goalsDiff: '-10', points: 8, form: ['L', 'L', 'W', 'L', 'L'] },
-    ],
-    scorers: [
-      { rank: 1, player: 'Erling Haaland', club: 'Man City', goals: 12, assists: 2 },
-      { rank: 2, player: 'Bukayo Saka', club: 'Arsenal', goals: 9, assists: 7 },
-      { rank: 3, player: 'Mohamed Salah', club: 'Liverpool', goals: 9, assists: 6 },
-      { rank: 4, player: 'Cole Palmer', club: 'Chelsea', goals: 8, assists: 5 },
-    ],
+    season: 'Live Season',
+    rows: [],
+    scorers: [],
   },
   la_liga: {
+    apiCode: 'esp.1',
     label: 'La Liga',
     region: 'Spain',
-    season: '2026/27',
-    rows: [
-      { position: 1, team: 'FC Barcelona', played: 12, won: 10, drawn: 1, lost: 1, goalsDiff: '+22', points: 31, form: ['W', 'W', 'W', 'W', 'D'] },
-      { position: 2, team: 'Real Madrid', played: 12, won: 9, drawn: 2, lost: 1, goalsDiff: '+19', points: 29, form: ['W', 'D', 'W', 'W', 'W'] },
-      { position: 3, team: 'Atlético Madrid', played: 12, won: 7, drawn: 3, lost: 2, goalsDiff: '+11', points: 24, form: ['W', 'W', 'D', 'L', 'W'] },
-      { position: 4, team: 'Athletic Club', played: 12, won: 6, drawn: 3, lost: 3, goalsDiff: '+7', points: 21, form: ['D', 'W', 'L', 'W', 'D'] },
-      { position: 5, team: 'Villarreal', played: 12, won: 6, drawn: 2, lost: 4, goalsDiff: '+4', points: 20, form: ['W', 'L', 'W', 'D', 'W'] },
-      { position: 6, team: 'Real Sociedad', played: 12, won: 5, drawn: 3, lost: 4, goalsDiff: '+2', points: 18, form: ['D', 'W', 'D', 'L', 'W'] },
-    ],
-    scorers: [
-      { rank: 1, player: 'Kylian Mbappé', club: 'Real Madrid', goals: 11, assists: 3 },
-      { rank: 2, player: 'Lamine Yamal', club: 'FC Barcelona', goals: 8, assists: 9 },
-      { rank: 3, player: 'Vinícius Júnior', club: 'Real Madrid', goals: 8, assists: 6 },
-      { rank: 4, player: 'Raphinha', club: 'FC Barcelona', goals: 7, assists: 5 },
-    ],
+    season: 'Live Season',
+    rows: [],
+    scorers: [],
   },
   champions_league: {
+    apiCode: 'uefa.champions',
     label: 'Champions League',
     region: 'Europe',
-    season: '2026/27 League Phase',
-    rows: [
-      { position: 1, team: 'Liverpool', played: 5, won: 5, drawn: 0, lost: 0, goalsDiff: '+11', points: 15, form: ['W', 'W', 'W', 'W', 'W'] },
-      { position: 2, team: 'Real Madrid', played: 5, won: 4, drawn: 1, lost: 0, goalsDiff: '+9', points: 13, form: ['W', 'D', 'W', 'W', 'W'] },
-      { position: 3, team: 'Arsenal', played: 5, won: 4, drawn: 0, lost: 1, goalsDiff: '+8', points: 12, form: ['W', 'W', 'L', 'W', 'W'] },
-      { position: 4, team: 'FC Barcelona', played: 5, won: 4, drawn: 0, lost: 1, goalsDiff: '+7', points: 12, form: ['L', 'W', 'W', 'W', 'W'] },
-      { position: 5, team: 'Bayern Munich', played: 5, won: 3, drawn: 1, lost: 1, goalsDiff: '+6', points: 10, form: ['W', 'W', 'D', 'W', 'L'] },
-      { position: 6, team: 'Inter Milan', played: 5, won: 3, drawn: 1, lost: 1, goalsDiff: '+5', points: 10, form: ['W', 'D', 'W', 'L', 'W'] },
-    ],
-    scorers: [
-      { rank: 1, player: 'Kylian Mbappé', club: 'Real Madrid', goals: 6, assists: 2 },
-      { rank: 2, player: 'Erling Haaland', club: 'Man City', goals: 5, assists: 1 },
-      { rank: 3, player: 'Mohamed Salah', club: 'Liverpool', goals: 5, assists: 3 },
-      { rank: 4, player: 'Bukayo Saka', club: 'Arsenal', goals: 4, assists: 4 },
-    ],
+    season: 'Live Season',
+    rows: [],
+    scorers: [],
   },
   upl: {
+    apiCode: 'ug.1',
     label: 'Uganda Premier League',
     region: 'Uganda',
-    season: '2026/27',
-    rows: [
-      { position: 1, team: 'KCCA FC', played: 10, won: 7, drawn: 2, lost: 1, goalsDiff: '+12', points: 23, form: ['W', 'W', 'D', 'W', 'W'] },
-      { position: 2, team: 'Vipers SC', played: 10, won: 6, drawn: 3, lost: 1, goalsDiff: '+10', points: 21, form: ['W', 'D', 'W', 'W', 'L'] },
-      { position: 3, team: 'SC Villa', played: 10, won: 6, drawn: 2, lost: 2, goalsDiff: '+8', points: 20, form: ['W', 'L', 'W', 'D', 'W'] },
-      { position: 4, team: 'NEC FC', played: 10, won: 5, drawn: 3, lost: 2, goalsDiff: '+5', points: 18, form: ['D', 'W', 'W', 'L', 'D'] },
-      { position: 5, team: 'Express FC', played: 10, won: 4, drawn: 3, lost: 3, goalsDiff: '+2', points: 15, form: ['W', 'D', 'L', 'W', 'D'] },
-      { position: 6, team: 'URA FC', played: 10, won: 4, drawn: 2, lost: 4, goalsDiff: '+1', points: 14, form: ['L', 'W', 'D', 'W', 'L'] },
-    ],
-    scorers: [
-      { rank: 1, player: 'Allan Okello', club: 'Vipers SC', goals: 7, assists: 5 },
-      { rank: 2, player: 'Arafat Usama', club: 'KCCA FC', goals: 6, assists: 3 },
-      { rank: 3, player: 'Patrick Kakande', club: 'SC Villa', goals: 5, assists: 4 },
-      { rank: 4, player: 'Muhammad Shaban', club: 'KCCA FC', goals: 5, assists: 2 },
-    ],
+    season: 'Live Season',
+    rows: [],
+    scorers: [],
   },
 };
 

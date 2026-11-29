@@ -12,6 +12,7 @@ export type MediaQuality = 'hd' | 'standard';
 export type AppTheme = 'light' | 'dark';
 export type ActiveTab =
   | 'chats'
+  | 'livechat'
   | 'updates'
   | 'communities'
   | 'calls'
@@ -92,6 +93,8 @@ export interface ConversationMember {
   displayName: string;
   photoUrl: string;
   role: 'admin' | 'member';
+  isTyping?: boolean;
+  typingAt?: number;
   joinedAt: number;
   updatedAt: number;
 }
@@ -371,6 +374,7 @@ export interface LiveMatchItem {
   id: string;
   leagueCode: string;
   leagueName: string;
+  leagueCountry?: string;
   homeTeam: string;
   awayTeam: string;
   homeLogo: string;

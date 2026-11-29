@@ -4,6 +4,7 @@ import {
   Globe,
   Image as ImageIcon,
   Lock,
+  MessageCircle,
   MessageSquare,
   Phone,
   Send,
@@ -14,6 +15,7 @@ import {
   Video,
   X,
 } from 'lucide-react';
+import { LiveChatView } from './components/LiveChatView';
 import { MediaHubView } from './components/MediaHubView';
 import { FootballHubView } from './components/FootballHubView';
 import { WorldRoomView } from './components/WorldRoomView';
@@ -175,6 +177,7 @@ function MirexApp() {
     () => store.conversations.find((c) => c.id === store.activeConvId) || null,
     [store.activeConvId, store.conversations]
   );
+  const isChatScreen = Boolean(activeConversation) || activeTab === 'livechat';
 
   // Clean browser/device Back navigation across open overlays & active chat
   useEffect(() => {
@@ -313,6 +316,7 @@ function MirexApp() {
     badge?: number;
   }> = [
     { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnreadChats },
+    { id: 'livechat', label: 'Chat', icon: MessageCircle },
     { id: 'updates', label: 'Updates', icon: CircleDot },
     { id: 'communities', label: 'Communities', icon: Users },
     { id: 'calls', label: 'Calls', icon: Phone },
@@ -436,6 +440,18 @@ function MirexApp() {
               })
             }
             onSignIn={() => setAuthModalOpen(true)}
+          />
+        );
+      case 'livechat':
+        return (
+          <LiveChatView
+            firebaseUser={store.firebaseUser}
+            currentUid={store.currentUid}
+            userPublic={store.userPublic}
+            onOpenAuthModal={() => setAuthModalOpen(true)}
+            onUpdateGuestName={(name) => void store.updateProfile({ displayName: name })}
+            onNotify={store.notify}
+            onOpenMusic={() => setActiveTab('media')}
           />
         );
       case 'updates':
@@ -646,6 +662,8 @@ function MirexApp() {
             allFootballNews={rewards.allFootballNews}
             breakingBanner={rewards.breakingBanner}
             footballSyncedAt={rewards.footballSyncedAt}
+            footballApiError={rewards.footballApiError}
+            standingsApiError={rewards.standingsApiError}
             unreadTransferAlertCount={rewards.unreadTransferAlertCount}
             isGoldActive={rewards.isGoldActive}
             rewardProfile={rewards.rewardProfile}
@@ -712,7 +730,7 @@ function MirexApp() {
         void store.updateProfile({ musicWhileChatting: enabled })
       }
     >
-    <div className="h-screen w-screen overflow-hidden flex flex-col lg:flex-row bg-white dark:bg-[#111B21]">
+    <div className="h-dvh w-screen overflow-hidden flex flex-col lg:flex-row bg-white dark:bg-[#111B21]">
       {showSplash && <SplashScreen onDone={() => setShowSplash(false)} />}
 
       {store.authReady && onboardingActive && (
@@ -789,13 +807,17 @@ function MirexApp() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setOverlayView(null);
-                  setActiveTab(item.id);
-                  if (item.id === 'football') {
-                    store.setActiveConvId('');
-                  }
-                }}
+                  onClick={() => {
+                    setOverlayView(null);
+                    setActiveTab(item.id);
+                    if (
+                      item.id === 'football' ||
+                      item.id === 'worldroom' ||
+                      item.id === 'livechat'
+                    ) {
+                      store.setActiveConvId('');
+                    }
+                  }}
                 title={item.label}
                 aria-label={item.label}
                 className={`relative w-12 h-11 rounded-2xl flex items-center justify-center transition-colors cursor-pointer ${
@@ -875,7 +897,9 @@ function MirexApp() {
       {/* Left Column (Mobile Full-Screen Main Screens, Wide Hub for Football / World Room, or Desktop Sidebar List) */}
       <section
         className={`flex flex-col h-full ${
-          overlayView === null && (activeTab === 'football' || activeTab === 'worldroom') && !activeConversation
+          overlayView === null &&
+          (activeTab === 'football' || activeTab === 'worldroom' || activeTab === 'livechat') &&
+          !activeConversation
             ? 'flex-1 min-w-0'
             : 'w-full lg:w-[390px] xl:w-[420px] lg:border-r border-black/8 dark:border-white/10 shrink-0'
         } bg-white dark:bg-[#111B21] ${
@@ -889,7 +913,7 @@ function MirexApp() {
         {overlayView === null && (
           <nav
             aria-label="Primary navigation"
-            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-7 items-center px-0.5 shrink-0"
+            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-8 items-center px-0.5 shrink-0"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -900,7 +924,11 @@ function MirexApp() {
                   type="button"
                   onClick={() => {
                     setActiveTab(item.id);
-                    if (item.id === 'football' || item.id === 'worldroom') {
+                    if (
+                      item.id === 'football' ||
+                      item.id === 'worldroom' ||
+                      item.id === 'livechat'
+                    ) {
                       store.setActiveConvId('');
                     }
                   }}
@@ -941,7 +969,8 @@ function MirexApp() {
         className={`flex-1 h-full min-w-0 ${
           activeConversation
             ? 'flex'
-            : overlayView === null && (activeTab === 'football' || activeTab === 'worldroom')
+            : overlayView === null &&
+                (activeTab === 'football' || activeTab === 'worldroom' || activeTab === 'livechat')
             ? 'hidden'
             : 'hidden lg:flex'
         }`}
@@ -1047,6 +1076,10 @@ function MirexApp() {
             groupFanAwards={rewards.groupFanAwards}
             onClaimFanAward={rewards.claimOrRecordGroupFanWinner}
             onOpenGoldModal={() => setGoldModalOpen(true)}
+            onOpenMusic={() => {
+              store.setActiveConvId('');
+              setActiveTab('media');
+            }}
             onNotify={store.notify}
           />
           );
@@ -1274,8 +1307,8 @@ function MirexApp() {
         onEndCall={rtc.endCall}
       />
 
-      {/* Global Music Mini Bar & Full Music Player Modal */}
-      <MusicPlayerOverlay hasActiveChat={Boolean(activeConversation)} />
+      {/* Global Music Mini Bar & Full Music Player Modal (Hidden completely on chat screen) */}
+      <MusicPlayerOverlay isChatScreen={isChatScreen} />
 
       {/* Photo Lightbox */}
       {lightboxPhoto && (

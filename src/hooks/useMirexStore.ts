@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
+  getRedirectResult,
   onAuthStateChanged,
   RecaptchaVerifier,
   sendEmailVerification,
   sendPasswordResetEmail,
+  signInAnonymously,
   signInWithEmailAndPassword,
   signInWithPhoneNumber,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   updateProfile as updateFirebaseAuthProfile,
   type ConfirmationResult,
@@ -417,6 +420,7 @@ export function useMirexStore() {
   const lastChimeByConvRef = useRef<Record<string, number>>({});
   const notificationSoundRef = useRef(true);
   const autoDirCheckedUidRef = useRef<string | null>(null);
+  const typingWriteAtRef = useRef<Record<string, number>>({});
 
   // Firestore-backed live state when signed in
   const [cloudUserPublic, setCloudUserPublic] = useState<UserPublic | null>(null);
@@ -673,45 +677,59 @@ export function useMirexStore() {
     });
   }, []);
 
-  // Listen for Firebase Auth state
+  // Listen for Firebase Auth state & mobile redirect completion
   useEffect(() => {
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (res?.user) {
+          pendingVerifyMethodRef.current = 'google';
+          notify('Verified with Google · Welcome to Mirex');
+        }
+      })
+      .catch((err) => {
+        const msg = formatAuthError(err);
+        setAuthError(msg);
+      });
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
       if (user) {
         clearStoredGuestUser();
         setGuestUser(null);
-        const providerId = user.providerData?.[0]?.providerId || '';
-        const inferredMethod: 'google' | 'phone' | 'email' =
-          pendingVerifyMethodRef.current ||
-          (providerId === 'phone' || user.phoneNumber
-            ? 'phone'
-            : providerId === 'password'
-            ? 'email'
-            : 'google');
-        const forceNew = Boolean(pendingVerifyMethodRef.current);
-        pendingVerifyMethodRef.current = null;
-        deliverVerificationMessage({
-          uid: user.uid,
-          method: inferredMethod,
-          displayName:
-            user.displayName ||
-            signupSeedRef.current?.displayName ||
-            user.email?.split('@')[0] ||
-            user.phoneNumber ||
-            'Mirex User',
-          email: user.email || '',
-          phone: user.phoneNumber || signupSeedRef.current?.phone || '',
-          emailVerified: user.emailVerified,
-          forceNewMessage: forceNew,
-        });
+        if (!user.isAnonymous) {
+          const providerId = user.providerData?.[0]?.providerId || '';
+          const inferredMethod: 'google' | 'phone' | 'email' =
+            pendingVerifyMethodRef.current ||
+            (providerId === 'phone' || user.phoneNumber
+              ? 'phone'
+              : providerId === 'password'
+              ? 'email'
+              : 'google');
+          const forceNew = Boolean(pendingVerifyMethodRef.current);
+          pendingVerifyMethodRef.current = null;
+          deliverVerificationMessage({
+            uid: user.uid,
+            method: inferredMethod,
+            displayName:
+              user.displayName ||
+              signupSeedRef.current?.displayName ||
+              user.email?.split('@')[0] ||
+              user.phoneNumber ||
+              'Mirex User',
+            email: user.email || '',
+            phone: user.phoneNumber || signupSeedRef.current?.phone || '',
+            emailVerified: user.emailVerified,
+            forceNewMessage: forceNew,
+          });
+        }
       }
     });
     return () => unsub();
-  }, [deliverVerificationMessage]);
+  }, [deliverVerificationMessage, notify]);
 
   const isCloudMode = Boolean(firebaseUser);
-  const isGuest = !isCloudMode && Boolean(guestUser);
+  const isGuest = Boolean(firebaseUser ? firebaseUser.isAnonymous : guestUser);
   const currentUid = firebaseUser?.uid || localWs.userPublic.uid;
   const userPublic = isCloudMode
     ? cloudUserPublic || {
@@ -1444,6 +1462,8 @@ export function useMirexStore() {
               displayName: d.displayName,
               photoUrl: d.photoUrl || '',
               role: d.role || 'member',
+              isTyping: Boolean(d.isTyping),
+              typingAt: d.typingAt ? toMillis(d.typingAt) : 0,
               joinedAt: toMillis(d.joinedAt),
               updatedAt: toMillis(d.updatedAt),
             };
@@ -1523,11 +1543,40 @@ export function useMirexStore() {
     };
   }, [firebaseUser, cloudContacts, cloudConversations]);
 
-  // Listen to Firebase Realtime Database typing state for user's conversations
+  // Listen to typing state via RTDB (if configured) or Firestore conversation members fallback
   useEffect(() => {
-    if (!firebaseUser || !rtdb) {
+    if (!firebaseUser) {
       setTypingUsersByConv({});
       return;
+    }
+
+    if (!rtdb) {
+      const computeFirestoreTyping = () => {
+        const now = Date.now();
+        const next: Record<string, Array<{ uid: string; displayName: string; updatedAt: number }>> = {};
+        Object.entries(cloudMembersByConv).forEach(([convId, members]) => {
+          const active = members
+            .filter(
+              (m) =>
+                m.uid !== firebaseUser.uid &&
+                m.isTyping === true &&
+                (m.typingAt || m.updatedAt) > now - 8_000
+            )
+            .map((m) => ({
+              uid: m.uid,
+              displayName: m.displayName || 'Someone',
+              updatedAt: m.typingAt || m.updatedAt || now,
+            }));
+          if (active.length > 0) {
+            next[convId] = active;
+          }
+        });
+        setTypingUsersByConv(next);
+      };
+
+      computeFirestoreTyping();
+      const expiryTimer = window.setInterval(computeFirestoreTyping, 2500);
+      return () => window.clearInterval(expiryTimer);
     }
 
     const convIds = Array.from(
@@ -1599,24 +1648,60 @@ export function useMirexStore() {
       window.clearInterval(expiryTimer);
       unsubs.forEach((u) => u());
     };
-  }, [firebaseUser, cloudConversations, activeConvId]);
+  }, [firebaseUser, cloudConversations, cloudMembersByConv, activeConvId]);
 
   const setTypingState = useCallback(
     (convId: string, isTyping: boolean) => {
-      if (!firebaseUser || !rtdb || !convId || isLocalOnlyConvId(convId)) return;
-      const userTypingRef = rtdbRef(rtdb, `typing/${convId}/${firebaseUser.uid}`);
+      if (!firebaseUser || !convId || isLocalOnlyConvId(convId)) return;
+      if (rtdb) {
+        const userTypingRef = rtdbRef(rtdb, `typing/${convId}/${firebaseUser.uid}`);
+        if (isTyping) {
+          void onDisconnect(userTypingRef).remove().catch(() => {});
+          void rtdbSet(userTypingRef, {
+            isTyping: true,
+            displayName: userPublic.displayName.slice(0, 80),
+            updatedAt: rtdbServerTimestamp(),
+          }).catch(() => {});
+        } else {
+          void rtdbRemove(userTypingRef).catch(() => {});
+        }
+        return;
+      }
+
+      const now = Date.now();
+      if (isTyping && now - (typingWriteAtRef.current[convId] || 0) < 2200) {
+        return;
+      }
       if (isTyping) {
-        void onDisconnect(userTypingRef).remove().catch(() => {});
-        void rtdbSet(userTypingRef, {
-          isTyping: true,
-          displayName: userPublic.displayName.slice(0, 80),
-          updatedAt: rtdbServerTimestamp(),
-        }).catch(() => {});
+        typingWriteAtRef.current[convId] = now;
       } else {
-        void rtdbRemove(userTypingRef).catch(() => {});
+        delete typingWriteAtRef.current[convId];
+      }
+
+      const memRef = doc(db, 'conversations', convId, 'members', firebaseUser.uid);
+      const hasMemberDoc = (cloudMembersByConv[convId] || []).some(
+        (m) => m.uid === firebaseUser.uid
+      );
+      if (hasMemberDoc) {
+        void updateDoc(memRef, {
+          isTyping,
+          typingAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      } else if (isTyping) {
+        void setDoc(memRef, {
+          uid: firebaseUser.uid,
+          displayName: (userPublic.displayName || 'Mirex User').slice(0, 80),
+          photoUrl: (userPublic.photoUrl || '').slice(0, 300000),
+          role: 'member',
+          isTyping: true,
+          typingAt: serverTimestamp(),
+          joinedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
       }
     },
-    [firebaseUser, userPublic.displayName]
+    [cloudMembersByConv, firebaseUser, userPublic.displayName, userPublic.photoUrl]
   );
 
   // Derived unified lists
@@ -1775,6 +1860,21 @@ export function useMirexStore() {
         };
       });
 
+    localWs.conversations
+      .filter(
+        (conv) =>
+          conv.id.startsWith('conv_offline_') &&
+          conv.creatorId === currentUid &&
+          !deletedConvIdSet.has(conv.id)
+      )
+      .forEach((conv) => {
+        mappedCloud.push({
+          ...conv,
+          lastMessageText: resolveVisiblePreview(conv, localWs.messagesByConv[conv.id]),
+          unreadCount: conv.id === activeConvId ? 0 : conv.unreadCount || 0,
+        });
+      });
+
     const verifyEntry = verificationInboxByUid[currentUid];
     if (verifyEntry && !deletedConvIdSet.has(verifyEntry.conv.id)) {
       const vConv = verifyEntry.conv;
@@ -1839,12 +1939,17 @@ export function useMirexStore() {
     const rawMap = !isCloudMode
       ? localWs.messagesByConv
       : (() => {
+          const merged: Record<string, Message[]> = { ...cloudMessagesByConv };
+          Object.entries(localWs.messagesByConv).forEach(([cid, list]) => {
+            if (cid.startsWith('conv_offline_')) {
+              merged[cid] = list;
+            }
+          });
           const verifyEntry = verificationInboxByUid[currentUid];
-          if (!verifyEntry) return cloudMessagesByConv;
-          return {
-            ...cloudMessagesByConv,
-            [verifyEntry.conv.id]: verifyEntry.messages,
-          };
+          if (verifyEntry) {
+            merged[verifyEntry.conv.id] = verifyEntry.messages;
+          }
+          return merged;
         })();
 
     const hasCleared = Object.keys(clearedBeforeByConv).length > 0;
@@ -1951,11 +2056,20 @@ export function useMirexStore() {
     return items.sort((a, b) => b.createdAt - a.createdAt);
   }, [conversations, messagesByConv, statuses, localWs.extraPhotos]);
 
-  // Auth Actions: Guest, Google, Email/Password, Phone OTP
+  // Auth Actions: Guest (real cross-device Anonymous Auth when enabled), Google, Email/Password, Phone OTP
   const continueAsGuest = useCallback(() => {
     const guest = getOrCreateGuestUser();
     setGuestUser(guest);
     setLocalWs((prev) => applyGuestIdentityToWorkspace(prev, guest));
+    if (!auth.currentUser) {
+      void signInAnonymously(auth)
+        .then((cred) =>
+          updateFirebaseAuthProfile(cred.user, { displayName: guest.displayName }).catch(() => {})
+        )
+        .catch(() => {
+          // Anonymous Auth not enabled in Firebase Console yet — keep local guest workspace
+        });
+    }
     notify(`Signed in as ${guest.displayName}`);
     return guest;
   }, [notify]);
@@ -1968,6 +2082,17 @@ export function useMirexStore() {
       await signInWithPopup(auth, googleProvider);
       notify('Verified with Google · Welcome to Mirex');
     } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      const isStandaloneWindow = typeof window !== 'undefined' && window.self === window.top;
+      if (
+        isStandaloneWindow &&
+        (code === 'auth/popup-blocked' ||
+          code === 'auth/operation-not-supported-in-this-environment' ||
+          code === 'auth/cancelled-popup-request')
+      ) {
+        await signInWithRedirect(auth, googleProvider);
+        return;
+      }
       pendingVerifyMethodRef.current = null;
       const msg = formatAuthError(err);
       setAuthError(msg);
@@ -2933,7 +3058,13 @@ export function useMirexStore() {
         }
       }
 
-      const peerUid = effectiveContact.linkedUid || `offline_${effectiveContact.id}`;
+      const hasCloudPeer =
+        Boolean(effectiveContact.linkedUid) &&
+        !effectiveContact.linkedUid.startsWith('demo_') &&
+        !effectiveContact.linkedUid.startsWith('offline_');
+      const peerUid = hasCloudPeer
+        ? effectiveContact.linkedUid
+        : `offline_${effectiveContact.id}`;
       const existing = conversations.find(
         (c) =>
           c.type === 'direct' &&
@@ -2951,19 +3082,36 @@ export function useMirexStore() {
         return existing.id;
       }
 
-      if (!firebaseUser) {
-        const convId = safeId('conv_direct');
+      if (!firebaseUser || !hasCloudPeer) {
+        const convId = firebaseUser
+          ? `conv_offline_${effectiveContact.id}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120)
+          : safeId('conv_direct');
+        const alreadyLocal = localWs.conversations.find((c) => c.id === convId);
+        if (alreadyLocal) {
+          if (deletedConvIdSet.has(convId)) {
+            updateCurrentUidPrefs((prev) => ({
+              ...prev,
+              deletedConvIds: (prev.deletedConvIds || []).filter((id) => id !== convId),
+            }));
+          }
+          setActiveConvId(convId);
+          return convId;
+        }
         const nowMs = Date.now();
         const newConv: Conversation = {
           id: convId,
           type: 'direct',
           title: effectiveContact.name,
-          description: 'Direct conversation',
+          description: hasCloudPeer
+            ? 'Direct conversation'
+            : 'Saved on this device · Invite friend to sync across devices',
           photoUrl: effectiveContact.photoUrl,
           creatorId: currentUid,
           participantIds: [currentUid, peerUid],
           adminIds: [currentUid, peerUid],
-          lastMessageText: 'Say hello to start chatting',
+          lastMessageText: hasCloudPeer
+            ? 'Say hello to start chatting'
+            : `${effectiveContact.name} is not on Mirex yet — tap Invite to chat across devices`,
           lastMessageSenderId: currentUid,
           lastMessageAt: nowMs,
           unreadCount: 0,
@@ -2975,6 +3123,9 @@ export function useMirexStore() {
           conversations: [newConv, ...prev.conversations],
           messagesByConv: { ...prev.messagesByConv, [convId]: [] },
         }));
+        if (firebaseUser && !hasCloudPeer) {
+          notify(`${effectiveContact.name} is saved locally — send an invite link to chat live across devices.`);
+        }
         setActiveConvId(convId);
         return convId;
       }
@@ -2988,9 +3139,7 @@ export function useMirexStore() {
       try {
         const snap = await getDoc(convRef);
         if (!snap.exists()) {
-          const participants = effectiveContact.linkedUid
-            ? [firebaseUser.uid, effectiveContact.linkedUid]
-            : [firebaseUser.uid];
+          const participants = [firebaseUser.uid, peerUid];
           const batch = writeBatch(db);
           batch.set(convRef, {
             id: convId,
@@ -3015,9 +3164,9 @@ export function useMirexStore() {
             joinedAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
           });
-          if (effectiveContact.linkedUid && effectiveContact.linkedUid !== firebaseUser.uid) {
-            batch.set(doc(db, 'conversations', convId, 'members', effectiveContact.linkedUid), {
-              uid: effectiveContact.linkedUid,
+          if (peerUid !== firebaseUser.uid) {
+            batch.set(doc(db, 'conversations', convId, 'members', peerUid), {
+              uid: peerUid,
               displayName: effectiveContact.name.slice(0, 80),
               photoUrl: effectiveContact.photoUrl.slice(0, 300000),
               role: 'member',
@@ -3036,14 +3185,20 @@ export function useMirexStore() {
         setActiveConvId(convId);
         return convId;
       } catch (err) {
+        notify('Could not open cloud chat right now — check connection or Firestore rules.');
         handleFirestoreError(err, OperationType.WRITE, `conversations/${convId}`);
+        return '';
       }
     },
     [
       conversations,
       currentUid,
+      deletedConvIdSet,
       firebaseUser,
+      localWs.conversations,
       lookupDirectoryFriend,
+      notify,
+      updateCurrentUidPrefs,
       userPublic.displayName,
       userPublic.photoUrl,
     ]

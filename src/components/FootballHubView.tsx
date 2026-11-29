@@ -28,6 +28,8 @@ import {
   UserPlus,
   Users,
   Video,
+  Volume2,
+  VolumeX,
   Wallet,
   WifiOff,
   X,
@@ -43,21 +45,22 @@ import type {
   WorldProfile,
 } from '../types/mirex';
 import { triggerRealRewardedAd } from '../lib/admobConfig';
-import { formatChatTime, isProfileOnline } from '../lib/mediaUtils';
+import {
+  formatChatTime,
+  isProfileOnline,
+  playGoalCelebrationSound,
+  playKickoffWhistleSound,
+  unlockAudioContext,
+} from '../lib/mediaUtils';
 import { Avatar } from './Avatar';
 import { TeamLogoAvatar } from './TeamLogoAvatar';
 import {
   FAMOUS_PLAYERS,
   FOOTBALL_HERO_IMAGE,
-  FOOTBALL_NEWS,
   LEAGUE_META,
-  LIVE_TICKERS,
-  MATCH_FIXTURES,
   TEAM_CHAT_GROUPS,
   type FootballPlayer,
   type LeagueKey,
-  type MatchFixture,
-  type NewsItem,
   type TeamChatGroup,
 } from '../data/footballData';
 
@@ -102,6 +105,8 @@ interface FootballHubViewProps {
   onOpenReferEarn?: () => void;
   onOpenGoldModal?: () => void;
   onRefreshLiveFootball?: () => Promise<void>;
+  footballApiError?: string;
+  standingsApiError?: string;
   onStartPrivateChat?: (person: {
     uid: string;
     displayName: string;
@@ -231,147 +236,9 @@ function formatFriendlyFootballError(
     return { message: QUOTA_REST_MESSAGE, isQuota: true };
   }
 
-  if (rawMessage.trim().startsWith('{') || (rawMessage.includes('{') && rawMessage.includes('}'))) {
-    return { message: QUOTA_REST_MESSAGE, isQuota: true };
-  }
-
   return {
-    message:
-      'Showing saved Mirex football news, live scores & players while online search reconnects.',
+    message: rawMessage.trim() || `Football API request failed${status ? ` (HTTP ${status})` : ''}.`,
     isQuota: false,
-  };
-}
-
-function buildSavedSearchFallback(query: string, scope: SearchScope): FootballSearchResult {
-  const qLower = query.trim().toLowerCase();
-  const tokens = qLower.split(/\s+/).filter((t) => t.length >= 2);
-  const encoded = encodeURIComponent(query);
-
-  const cache = loadSearchCache();
-  for (const cachedItem of Object.values(cache)) {
-    const cq = cachedItem.query.toLowerCase();
-    if (cq === qLower || (tokens.length > 0 && tokens.every((t) => cq.includes(t)))) {
-      return { ...cachedItem, fromCache: true };
-    }
-  }
-
-  const matchedPlayers = FAMOUS_PLAYERS.filter((p) => {
-    const hay = `${p.name} ${p.nationality} ${p.currentOrIconicClub} ${p.clubs.join(' ')} ${p.bio}`.toLowerCase();
-    return tokens.some((t) => hay.includes(t));
-  }).slice(0, 4);
-
-  const matchedNews = FOOTBALL_NEWS.filter((n) => {
-    const hay = `${n.title} ${n.summary} ${n.team} ${n.category}`.toLowerCase();
-    return tokens.some((t) => hay.includes(t));
-  });
-  const newsToShow = (matchedNews.length > 0 ? matchedNews : FOOTBALL_NEWS).slice(0, 3);
-
-  const matchedMatches = MATCH_FIXTURES.filter((m) => {
-    const hay = `${m.homeTeam} ${m.awayTeam} ${m.competition} ${m.stadium}`.toLowerCase();
-    return tokens.some((t) => hay.includes(t));
-  });
-  const matchesToShow = (matchedMatches.length > 0 ? matchedMatches : MATCH_FIXTURES).slice(0, 3);
-
-  const sections: string[] = [];
-  sections.push(
-    `### Saved Football Knowledge for "${query}"\nShowing saved Mirex football news, scores, fixtures, and tables.`
-  );
-
-  if (matchedPlayers.length > 0) {
-    sections.push(
-      '### Matching Famous Players\n' +
-        matchedPlayers
-          .map(
-            (p) =>
-              `- **${p.name}** (${p.flag} ${p.nationality} · ${p.currentOrIconicClub} · ${
-                p.era === 'legend' ? 'Past Legend' : 'Current Star'
-              }): ${p.careerStats.goals} goals in ${p.careerStats.appearances} apps. ${p.bio}`
-          )
-          .join('\n')
-    );
-  }
-
-  sections.push(
-    '### Saved Breaking Football News\n' +
-      newsToShow.map((n) => `- **${n.title}** (${n.source} · ${n.category}) — ${n.summary}`).join('\n')
-  );
-
-  sections.push(
-    '### Saved Live & Upcoming Matches\n' +
-      matchesToShow
-        .map(
-          (m) =>
-            `- **${m.homeTeam} ${m.score} ${m.awayTeam}** (${m.competition} · ${m.date} ${m.time} · ${m.stadium})`
-        )
-        .join('\n')
-  );
-
-  return {
-    query,
-    filter: scope,
-    answer: sections.join('\n\n'),
-    sources: [],
-    youtubeDiscovery: [
-      {
-        id: 'yt_highlights',
-        title: `${query} — Match Highlights & Best Goals`,
-        channel: 'YouTube Worldwide Search',
-        url: `https://www.youtube.com/results?search_query=${encoded}+football+highlights+goals`,
-        tag: 'Highlights',
-      },
-      {
-        id: 'yt_skills',
-        title: `${query} — Skills, Documentary & Career Moments`,
-        channel: 'YouTube Worldwide Search',
-        url: `https://www.youtube.com/results?search_query=${encoded}+skills+story`,
-        tag: 'Skills & Bio',
-      },
-      {
-        id: 'yt_analysis',
-        title: `${query} — Live News & Reactions`,
-        channel: 'YouTube Worldwide Search',
-        url: `https://www.youtube.com/results?search_query=${encoded}+analysis+news`,
-        tag: 'Analysis',
-      },
-    ],
-    relatedQueries: [
-      'Lamine Yamal stats 2026',
-      'Pelé vs Maradona career',
-      'Arsenal vs Man City',
-      'Allan Okello Uganda Cranes',
-    ],
-    updatedAt: Date.now(),
-    isSavedFallback: true,
-  };
-}
-
-function buildSavedLiveBriefing(league: string): LiveFeedResult {
-  const cached = loadLiveCache();
-  if (cached) {
-    return { ...cached, fromCache: true };
-  }
-
-  const briefing = [
-    '### Saved Live Scores & Fixtures',
-    ...MATCH_FIXTURES.slice(0, 4).map(
-      (m) => `- **${m.homeTeam} ${m.score} ${m.awayTeam}** — ${m.competition} (${m.date} · ${m.time})`
-    ),
-    '',
-    '### Saved Breaking Football News',
-    ...FOOTBALL_NEWS.map((n) => `- **${n.title}** (${n.source}) — ${n.summary}`),
-    '',
-    '### Saved League Leaders',
-    `- **Premier League:** ${LEAGUE_META.premier_league.rows[0].team} (${LEAGUE_META.premier_league.rows[0].points} pts)`,
-    `- **La Liga:** ${LEAGUE_META.la_liga.rows[0].team} (${LEAGUE_META.la_liga.rows[0].points} pts)`,
-    `- **Uganda Premier League:** ${LEAGUE_META.upl.rows[0].team} (${LEAGUE_META.upl.rows[0].points} pts)`,
-  ].join('\n');
-
-  return {
-    league,
-    briefing,
-    sources: [],
-    syncedAt: Date.now(),
-    isSavedFallback: true,
   };
 }
 
@@ -387,7 +254,7 @@ const SEARCH_SCOPES: Array<{ id: SearchScope; label: string }> = [
 const TRENDING_SEARCHES = [
   'Live football scores today',
   'Premier League table & news',
-  'KCCA vs Vipers Uganda PL',
+  'Uganda Premier League news',
   'Arsenal vs Man City preview',
   'Lamine Yamal stats 2026',
   'Pelé vs Maradona career',
@@ -570,6 +437,8 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
   onOpenReferEarn,
   onOpenGoldModal,
   onRefreshLiveFootball,
+  footballApiError = '',
+  standingsApiError = '',
   onStartPrivateChat,
   onNotify,
 }) => {
@@ -598,6 +467,206 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchResult, setSearchResult] = useState<FootballSearchResult | null>(null);
 
+  // Team Match Push Notifications & High-Volume Goal Sound State
+  const [teamPushMap, setTeamPushMap] = useState<Record<string, boolean>>(() => {
+    try {
+      const map: Record<string, boolean> = {};
+      for (const t of TEAM_CHAT_GROUPS) {
+        if (localStorage.getItem(`mirex_team_push_${t.id}`) === '1') {
+          map[t.id] = true;
+        }
+      }
+      return map;
+    } catch {
+      return {};
+    }
+  });
+
+  const [goalSoundEnabled, setGoalSoundEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('mirex_goal_sound_enabled');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleGoalSound = () => {
+    unlockAudioContext();
+    const next = !goalSoundEnabled;
+    setGoalSoundEnabled(next);
+    try {
+      localStorage.setItem('mirex_goal_sound_enabled', next ? '1' : '0');
+    } catch {
+      // Ignore
+    }
+    if (next) {
+      playGoalCelebrationSound();
+      showToastBanner('🔊 High-volume Goal Celebration Sound ENABLED!');
+    } else {
+      showToastBanner('🔇 Goal sound muted.');
+    }
+  };
+
+  const toggleTeamPush = async (team: TeamChatGroup) => {
+    unlockAudioContext();
+    const current = Boolean(teamPushMap[team.id]);
+    if (!current && typeof window !== 'undefined' && 'Notification' in window) {
+      try {
+        if (Notification.permission === 'default') {
+          await Notification.requestPermission();
+        }
+      } catch {
+        // Continue with in-app sound & banner alerts even if OS permission prompt is blocked
+      }
+    }
+    const next = !current;
+    setTeamPushMap((prev) => ({ ...prev, [team.id]: next }));
+    try {
+      localStorage.setItem(`mirex_team_push_${team.id}`, next ? '1' : '0');
+    } catch {
+      // Ignore
+    }
+    if (next && goalSoundEnabled) {
+      playGoalCelebrationSound();
+    }
+    const permGranted =
+      typeof window !== 'undefined' &&
+      'Notification' in window &&
+      Notification.permission === 'granted';
+    showToastBanner(
+      next
+        ? permGranted
+          ? `⚽ Goal & kickoff push + sound alerts ENABLED for ${team.name}!`
+          : `⚽ Live goal sound & in-app alerts ENABLED for ${team.name}!`
+        : `🔕 Alerts disabled for ${team.name}.`
+    );
+  };
+
+  const followedTeamCount = useMemo(
+    () => Object.values(teamPushMap).filter(Boolean).length,
+    [teamPushMap]
+  );
+
+  const notifiedMatchEventsRef = useRef<Set<string>>(new Set());
+  const prevMatchSnapshotRef = useRef<
+    Map<string, { status: string; homeScore: number; awayScore: number }>
+  >(new Map());
+  const hasMatchBaselineRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    const allTracked = [...liveMatches, ...upcomingMatches, ...finishedMatches];
+    if (allTracked.length === 0) return;
+
+    const findMatchingTeamGroup = (teamName: string): TeamChatGroup | undefined => {
+      const lower = teamName.toLowerCase();
+      return TEAM_CHAT_GROUPS.find(
+        (t) =>
+          lower.includes(t.shortName.toLowerCase()) ||
+          lower.includes(t.name.toLowerCase()) ||
+          t.name.toLowerCase().includes(lower)
+      );
+    };
+
+    // Seed baseline on first data arrival so existing scores don't falsely trigger on mount
+    if (!hasMatchBaselineRef.current) {
+      for (const m of allTracked) {
+        prevMatchSnapshotRef.current.set(m.id, {
+          status: m.status,
+          homeScore: m.homeScore,
+          awayScore: m.awayScore,
+        });
+      }
+      hasMatchBaselineRef.current = true;
+      return;
+    }
+
+    const sendGoalOrStartNotification = (title: string, body: string, tag: string) => {
+      showToastBanner(`${title} — ${body}`);
+      if (
+        typeof window !== 'undefined' &&
+        'Notification' in window &&
+        Notification.permission === 'granted'
+      ) {
+        try {
+          new Notification(title, { body, tag });
+        } catch {
+          // Ignore browser restriction
+        }
+      }
+    };
+
+    for (const m of allTracked) {
+      const prev = prevMatchSnapshotRef.current.get(m.id);
+      const homeTeamGroup = findMatchingTeamGroup(m.homeTeam);
+      const awayTeamGroup = findMatchingTeamGroup(m.awayTeam);
+      const homeFollowed = Boolean(homeTeamGroup && teamPushMap[homeTeamGroup.id]);
+      const awayFollowed = Boolean(awayTeamGroup && teamPushMap[awayTeamGroup.id]);
+
+      if (homeFollowed || awayFollowed) {
+        // 1. Detect Match Start (UPCOMING -> LIVE or newly appearing LIVE match)
+        const justStarted =
+          (prev && prev.status === 'UPCOMING' && (m.status === 'LIVE' || m.status === 'HT')) ||
+          (!prev && m.status === 'LIVE');
+        if (justStarted) {
+          const startKey = `${m.id}_start`;
+          if (!notifiedMatchEventsRef.current.has(startKey)) {
+            notifiedMatchEventsRef.current.add(startKey);
+            if (goalSoundEnabled) {
+              playKickoffWhistleSound();
+            }
+            sendGoalOrStartNotification(
+              `⚡ KICKOFF! ${m.homeTeam} vs ${m.awayTeam}`,
+              `${m.leagueName || m.league || 'Live Match'} · ${m.minute || '1\''}`,
+              startKey
+            );
+          }
+        }
+
+        // 2. Detect Goal Change (score increased on live or newly finished match)
+        const homeScored = prev
+          ? m.homeScore > prev.homeScore
+          : m.status === 'LIVE' && m.homeScore > 0;
+        const awayScored = prev
+          ? m.awayScore > prev.awayScore
+          : m.status === 'LIVE' && m.awayScore > 0;
+
+        if ((homeScored || awayScored) && (m.status === 'LIVE' || m.status === 'HT' || m.status === 'FT')) {
+          const goalKey = `${m.id}_goal_${m.homeScore}_${m.awayScore}`;
+          if (!notifiedMatchEventsRef.current.has(goalKey)) {
+            notifiedMatchEventsRef.current.add(goalKey);
+            const followedTeamScored =
+              (homeFollowed && homeScored) || (awayFollowed && awayScored);
+
+            if (goalSoundEnabled) {
+              playGoalCelebrationSound();
+            }
+
+            const scorerName =
+              homeScored && awayScored
+                ? `${m.homeTeam} & ${m.awayTeam}`
+                : homeScored
+                  ? m.homeTeam
+                  : m.awayTeam;
+            const prefix = followedTeamScored ? `⚽ GOAL FOR ${scorerName.toUpperCase()}!` : `⚽ GOAL! ${scorerName} scores!`;
+
+            sendGoalOrStartNotification(
+              `${prefix} (${m.homeTeam} ${m.homeScore}-${m.awayScore} ${m.awayTeam})`,
+              `${m.leagueName || m.league || 'Match'} · ${m.minute || 'Live'}`,
+              goalKey
+            );
+          }
+        }
+      }
+
+      prevMatchSnapshotRef.current.set(m.id, {
+        status: m.status,
+        homeScore: m.homeScore,
+        awayScore: m.awayScore,
+      });
+    }
+  }, [liveMatches, upcomingMatches, finishedMatches, teamPushMap, goalSoundEnabled]);
+
   // Live Global Feed Sync
   const [liveSyncing, setLiveSyncing] = useState(false);
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -605,7 +674,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
 
   // Matches filter
   const [matchFilter, setMatchFilter] = useState<
-    'all' | 'live' | 'Premier League' | 'Uganda Premier League' | 'Europe'
+    'all' | 'live' | 'Uganda Premier League' | 'Premier League' | 'La Liga' | 'Champions League' | 'Europe'
   >('all');
 
   // Players & Legends Explorer
@@ -617,15 +686,19 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
   const [selectedPlayer, setSelectedPlayer] = useState<FootballPlayer | null>(null);
 
   // Tables & Stats
-  const [selectedLeague, setSelectedLeague] = useState<LeagueKey>('premier_league');
+  const [selectedLeague, setSelectedLeague] = useState<LeagueKey>(() => {
+    const matched = (Object.keys(LEAGUE_META) as LeagueKey[]).find(
+      (k) => LEAGUE_META[k].apiCode === standingsLeague
+    );
+    return matched || 'premier_league';
+  });
 
   // Team Chats filter
   const [teamFilter, setTeamFilter] = useState('');
 
-  // Tappable Modals (Live Matches Page, News Details, Full Table, Team Details, Invite Contacts, Share)
+  // Tappable Modals (Live Matches Page, Full Table, Team Details, Invite Contacts, Share)
   const [showLivePageModal, setShowLivePageModal] = useState(false);
-  const [focusedLiveMatch, setFocusedLiveMatch] = useState<MatchFixture | null>(null);
-  const [selectedNews, setSelectedNews] = useState<NewsItem | null>(null);
+  const [focusedLiveMatch, setFocusedLiveMatch] = useState<LiveMatchItem | null>(null);
   const [showFullTableModal, setShowFullTableModal] = useState(false);
   const [selectedTeam, setSelectedTeam] = useState<TeamChatGroup | null>(null);
 
@@ -659,7 +732,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
 
   // Rotate live ticker every 4.5 seconds & update "Updated Xs ago" clock
   useEffect(() => {
-    const tickerLen = liveMatches.length > 0 ? liveMatches.length : Math.max(1, allFootballNews.length || LIVE_TICKERS.length);
+    const tickerLen = liveMatches.length > 0 ? liveMatches.length : Math.max(1, allFootballNews.length);
     const tickerTimer = setInterval(() => {
       setTickerIndex((prev) => (prev + 1) % tickerLen);
       setNowSecClock(Date.now());
@@ -712,8 +785,8 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setIsOffline(true);
-      setSearchError('You are offline. Showing saved football news, scores, fixtures & tables.');
-      setSearchResult(buildSavedSearchFallback(q, scope));
+      setSearchError('You are offline. Reconnect to search live football data.');
+      setSearchResult(null);
       return;
     }
 
@@ -742,7 +815,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
       if (!res.ok || !data.answer) {
         const friendly = formatFriendlyFootballError(data.error || '', res.status);
         setSearchError(friendly.message);
-        setSearchResult(buildSavedSearchFallback(q, scope));
+        setSearchResult(null);
         return;
       }
 
@@ -761,13 +834,13 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
     } catch (err) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setIsOffline(true);
-        setSearchError('You are offline. Showing saved football news, scores & players.');
+        setSearchError('You are offline. Reconnect to search live football data.');
       } else {
         const raw = err instanceof Error ? err.message : '';
         const friendly = formatFriendlyFootballError(raw);
         setSearchError(friendly.message);
       }
-      setSearchResult(buildSavedSearchFallback(q, scope));
+      setSearchResult(null);
     } finally {
       searchInFlightRef.current = false;
       setSearching(false);
@@ -792,8 +865,8 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       setIsOffline(true);
-      setLiveError('You are offline. Showing saved football news & match scores.');
-      setLiveFeed(buildSavedLiveBriefing(league));
+      setLiveError('You are offline. Connect to the internet to fetch live football data.');
+      setLiveFeed(null);
       return;
     }
 
@@ -818,7 +891,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
       if (!res.ok || !data.briefing) {
         const friendly = formatFriendlyFootballError(data.error || '', res.status);
         setLiveError(friendly.message);
-        setLiveFeed(buildSavedLiveBriefing(league));
+        setLiveFeed(null);
         return;
       }
 
@@ -834,24 +907,26 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
     } catch (err) {
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         setIsOffline(true);
-        setLiveError('You are offline. Showing saved football news & match scores.');
+        setLiveError('You are offline. Connect to the internet to fetch live football data.');
       } else {
         const raw = err instanceof Error ? err.message : '';
         const friendly = formatFriendlyFootballError(raw);
         setLiveError(friendly.message);
       }
-      setLiveFeed(buildSavedLiveBriefing(league));
+      setLiveFeed(null);
     } finally {
       liveInFlightRef.current = false;
       setLiveSyncing(false);
     }
   };
 
-  const openLiveMatchesPage = (match?: MatchFixture) => {
-    setFocusedLiveMatch(match || MATCH_FIXTURES.find((m) => m.status === 'live') || MATCH_FIXTURES[0]);
+  const openLiveMatchesPage = (match?: LiveMatchItem) => {
+    setFocusedLiveMatch(
+      match || liveMatches[0] || upcomingMatches[0] || finishedMatches[0] || null
+    );
     setShowLivePageModal(true);
-    if (!liveFeed && !isOffline) {
-      void syncLiveWorldFeed();
+    if (onRefreshLiveFootball && liveMatches.length === 0 && !footballApiError && !isOffline) {
+      void onRefreshLiveFootball();
     }
   };
 
@@ -933,16 +1008,51 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
     }));
   };
 
-  const filteredMatches = useMemo(() => {
-    return MATCH_FIXTURES.filter((m) => {
-      if (matchFilter === 'all') return true;
-      if (matchFilter === 'live') return m.status === 'live';
-      if (matchFilter === 'Europe') {
-        return m.competition === 'Champions League' || m.competition === 'La Liga';
-      }
-      return m.competition === matchFilter;
-    });
-  }, [matchFilter]);
+  const matchesLeagueFilter = (m: LiveMatchItem) => {
+    if (matchFilter === 'all') return true;
+    if (matchFilter === 'live') return m.status === 'LIVE';
+    const lName = (m.leagueName || m.league || '').toLowerCase();
+    const lCountry = (m.leagueCountry || '').toLowerCase();
+    if (matchFilter === 'Uganda Premier League') {
+      return m.leagueCode === '585' || lCountry === 'uganda' || lName.includes('uganda');
+    }
+    if (matchFilter === 'Premier League') {
+      return (
+        m.leagueCode === '39' ||
+        (lCountry === 'england' && lName.includes('premier league'))
+      );
+    }
+    if (matchFilter === 'La Liga') {
+      return m.leagueCode === '140' || (lCountry === 'spain' && lName.includes('la liga'));
+    }
+    if (matchFilter === 'Champions League') {
+      return m.leagueCode === '2' || lName.includes('champions league');
+    }
+    if (matchFilter === 'Europe') {
+      return (
+        ['england', 'spain', 'italy', 'germany', 'france', 'europe', 'world'].includes(lCountry) ||
+        lName.includes('champions') ||
+        lName.includes('premier league') ||
+        lName.includes('la liga')
+      );
+    }
+    return true;
+  };
+
+  const filteredLiveMatches = useMemo(
+    () => liveMatches.filter((m) => matchesLeagueFilter(m)),
+    [liveMatches, matchFilter]
+  );
+
+  const filteredUpcomingMatches = useMemo(
+    () => (matchFilter === 'live' ? [] : upcomingMatches.filter((m) => matchesLeagueFilter(m))),
+    [upcomingMatches, matchFilter]
+  );
+
+  const filteredFinishedMatches = useMemo(
+    () => (matchFilter === 'live' ? [] : finishedMatches.filter((m) => matchesLeagueFilter(m))),
+    [finishedMatches, matchFilter]
+  );
 
   const filteredPlayers = useMemo(() => {
     const q = playerQuickFilter.trim().toLowerCase();
@@ -1118,27 +1228,26 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
 
   const leagueData = LEAGUE_META[selectedLeague];
 
+  const handleSelectLeague = (key: LeagueKey) => {
+    setSelectedLeague(key);
+    onChangeStandingsLeague?.(LEAGUE_META[key].apiCode);
+  };
+
   const getTeamStandingSummary = (team: TeamChatGroup) => {
-    const keys: LeagueKey[] = team.leagueKey
-      ? [team.leagueKey]
-      : ['premier_league', 'la_liga', 'upl', 'champions_league'];
-    for (const k of keys) {
-      const meta = LEAGUE_META[k];
-      const row = meta.rows.find(
-        (r) =>
-          r.team.toLowerCase() === team.name.toLowerCase() ||
-          r.team.toLowerCase().includes(team.shortName.toLowerCase()) ||
-          team.name.toLowerCase().includes(r.team.toLowerCase())
-      );
-      if (row) return { league: meta.label, row };
-    }
+    const row = liveStandings.find(
+      (r) =>
+        r.team.toLowerCase() === team.name.toLowerCase() ||
+        r.team.toLowerCase().includes(team.shortName.toLowerCase()) ||
+        team.name.toLowerCase().includes(r.team.toLowerCase())
+    );
+    if (row) return { league: leagueData.label, row };
     return null;
   };
 
-  const getTeamNextMatch = (team: TeamChatGroup): MatchFixture | undefined => {
+  const getTeamNextMatch = (team: TeamChatGroup): LiveMatchItem | undefined => {
     const tLow = team.name.toLowerCase();
     const sLow = team.shortName.toLowerCase();
-    return MATCH_FIXTURES.find(
+    return [...liveMatches, ...upcomingMatches, ...finishedMatches].find(
       (m) =>
         m.homeTeam.toLowerCase().includes(sLow) ||
         m.awayTeam.toLowerCase().includes(sLow) ||
@@ -1147,19 +1256,19 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
     );
   };
 
-  const renderMatchClock = (fix: MatchFixture) => {
-    if (fix.status === 'live' && typeof fix.minute === 'number') {
-      const liveMin = Math.min(90, fix.minute + minuteTickOffset);
+  const renderMatchClock = (fix: LiveMatchItem) => {
+    if (fix.status === 'LIVE') {
+      const clockText = fix.minute || fix.clock || '';
       return (
         <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400 font-tabular">
           <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-          LIVE {liveMin}&apos;
+          LIVE {clockText}
         </span>
       );
     }
     return (
       <span className="text-xs font-medium text-[#54656F] dark:text-[#8696A0] font-tabular">
-        {fix.date} · {fix.time}
+        {fix.status} · {fix.clock || fix.minute || ''}
       </span>
     );
   };
@@ -1311,13 +1420,15 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
               {liveMatches.length > 0
                 ? (() => {
                     const m = liveMatches[tickerIndex % liveMatches.length];
-                    return `${m.league}: ${m.homeTeam} ${m.homeScore}-${m.awayScore} ${m.awayTeam} (${m.clock})`;
+                    return `${m.leagueName || m.league}: ${m.homeTeam} ${m.homeScore}-${m.awayScore} ${m.awayTeam} (LIVE ${m.clock || m.minute || ''})`;
                   })()
-                : allFootballNews.length > 0
-                  ? allFootballNews[tickerIndex % allFootballNews.length].headline
-                  : upcomingMatches.length > 0
-                    ? `Next Fixture: ${upcomingMatches[0].homeTeam} vs ${upcomingMatches[0].awayTeam} (${upcomingMatches[0].league} · ${nextMatchCountdown || upcomingMatches[0].clock})`
-                    : 'Fetching real-time football scores & news...'}
+                : footballApiError
+                  ? `API-Football Error: ${footballApiError}`
+                  : allFootballNews.length > 0
+                    ? allFootballNews[tickerIndex % allFootballNews.length].headline
+                    : upcomingMatches.length > 0
+                      ? `No Live Matches · Next: ${upcomingMatches[0].homeTeam} vs ${upcomingMatches[0].awayTeam} (${upcomingMatches[0].leagueName || upcomingMatches[0].league})`
+                      : 'No Live Matches · API-Football Live Feed'}
             </p>
           </div>
           <span className="text-[11px] font-semibold text-[#25D366] shrink-0 hidden sm:inline">
@@ -1326,11 +1437,27 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
         </div>
       </button>
 
-      {/* Offline Status Banner (Explicit "You are offline" + saved news indicator) */}
+      {/* Offline Status Banner */}
       {isOffline && (
         <div className="bg-amber-100 dark:bg-amber-950/60 border-b border-amber-300/60 dark:border-amber-700/40 text-amber-950 dark:text-amber-100 px-4 py-2 text-xs font-semibold flex items-center justify-center gap-2 shrink-0">
           <WifiOff className="w-4 h-4 shrink-0" />
-          <span>You are offline · Showing saved football news, scores, tables &amp; fan groups.</span>
+          <span>You are offline · Connect to the internet to load live API-Football scores.</span>
+        </div>
+      )}
+
+      {/* Real API-Football Error Banner (Never falls back to demo scores) */}
+      {footballApiError && (
+        <div className="bg-rose-50 dark:bg-rose-950/50 border-b border-rose-300/70 dark:border-rose-700/50 text-rose-900 dark:text-rose-100 px-4 py-2 text-xs font-semibold flex flex-wrap items-center justify-center gap-3 shrink-0">
+          <span>API-Football Error: {footballApiError}</span>
+          {onRefreshLiveFootball && (
+            <button
+              type="button"
+              onClick={() => void onRefreshLiveFootball()}
+              className="px-2.5 py-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer"
+            >
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -2007,22 +2134,30 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         <>
                           <div className="flex items-center gap-2 text-xs text-white/80 font-medium">
                             <span className="text-[#25D366] font-bold">
-                              {spotlight?.status === 'LIVE' ? '🔴 LIVE NOW' : spotlight ? spotlight.status : 'Live Football Center'}
+                              {spotlight?.status === 'LIVE'
+                                ? '🔴 LIVE NOW'
+                                : spotlight
+                                  ? spotlight.status
+                                  : 'API-Football Live Feed'}
                             </span>
                             <span aria-hidden="true">·</span>
-                            <span>{spotlight?.league || 'ESPN Global Feed'}</span>
+                            <span>{spotlight?.leagueName || spotlight?.league || 'API-Football'}</span>
                             <span aria-hidden="true">·</span>
                             <span className="font-tabular">{spotlight?.clock || updatedAgoLabel}</span>
                           </div>
                           <h2 className="font-athletic text-3xl sm:text-4xl font-extrabold leading-none tracking-tight text-balance">
                             {spotlight
                               ? `${spotlight.homeTeam} ${spotlight.status === 'UPCOMING' ? 'vs' : `${spotlight.homeScore} - ${spotlight.awayScore}`} ${spotlight.awayTeam}`
-                              : 'Real-Time Football Scores, News & Fan Clubs'}
+                              : footballApiError
+                                ? 'Live Feed Error'
+                                : 'No Live Matches Right Now'}
                           </h2>
                           <p className="text-xs sm:text-sm text-white/85 max-w-2xl leading-relaxed">
                             {spotlight
-                              ? `${spotlight.venue || spotlight.league} · ${updatedAgoLabel}. Tap to inspect live match timeline, scorers, and real upcoming fixtures.`
-                              : 'Connected to real ESPN Soccer scores, transfer alerts, and live league tables.'}
+                              ? `${spotlight.venue || spotlight.leagueName || spotlight.league} · ${updatedAgoLabel}. Tap to inspect live match timeline and today's real results.`
+                              : footballApiError
+                                ? footballApiError
+                                : 'Connected to API-Football live scores (refreshes every 60s). No live matches are currently in play.'}
                           </p>
                         </>
                       );
@@ -2044,7 +2179,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         onClick={() =>
                           setSelectedTeam(
                             resolveTeamGroupByName(
-                              (liveMatches[0] || upcomingMatches[0])?.homeTeam || 'Arsenal FC'
+                              (liveMatches[0] || upcomingMatches[0] || finishedMatches[0])?.homeTeam || 'Arsenal FC'
                             )
                           )
                         }
@@ -2057,7 +2192,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   </div>
                 </div>
 
-                {/* Right Column: REAL Live Matches Now (or Next Real Upcoming Match Countdown) */}
+                {/* Right Column: REAL Live Matches Now (or Today's Finished / Upcoming Results from API) */}
                 <div className="lg:col-span-5 flex flex-col justify-between gap-4">
                   <div className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 hover:border-[#00A884] transition-colors p-4 space-y-3">
                     <div className="flex items-center justify-between gap-2">
@@ -2068,7 +2203,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                       >
                         <span className={`w-2 h-2 rounded-full ${liveMatches.length > 0 ? 'bg-rose-500 animate-ping' : 'bg-[#1DAA61]'}`} />
                         <h3 className="text-xs font-bold uppercase tracking-wider text-[#111B21] dark:text-white group-hover:text-[#008069] dark:group-hover:text-[#25D366]">
-                          {liveMatches.length > 0 ? `Live Matches Now (${liveMatches.length})` : 'Real Live Scoreboard'}
+                          {liveMatches.length > 0 ? `Live Matches (${liveMatches.length})` : 'Real-Time Scoreboard'}
                         </h3>
                       </button>
                       <span className="text-[11px] font-semibold text-[#667781] dark:text-[#8696A0]">
@@ -2082,15 +2217,19 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                           <button
                             key={m.id}
                             type="button"
-                            onClick={() => openLiveMatchesPage()}
+                            onClick={() => openLiveMatchesPage(m)}
                             className="w-full py-2.5 first:pt-0 last:pb-0 space-y-1 text-left hover:bg-[#F6F8FA] dark:hover:bg-[#172329] rounded-lg px-1.5 -mx-1.5 transition-colors cursor-pointer"
                           >
                             <div className="flex items-center justify-between text-[11px] text-[#667781] dark:text-[#8696A0]">
-                              <span>{m.league}</span>
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400 font-tabular">
-                                <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                                {m.status} {m.clock}
-                              </span>
+                              <span>{m.leagueName || m.league}</span>
+                              {m.status === 'LIVE' ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-600 dark:text-rose-400 font-tabular">
+                                  <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                                  LIVE {m.clock || m.minute}
+                                </span>
+                              ) : (
+                                <span className="font-tabular">{m.status} {m.clock || m.minute}</span>
+                              )}
                             </div>
                             <div className="flex items-center justify-between text-sm font-bold">
                               <span className="truncate">{m.homeTeam}</span>
@@ -2099,36 +2238,32 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                               </span>
                               <span className="truncate text-right">{m.awayTeam}</span>
                             </div>
-                            {(m.events || []).length > 0 && (
-                              <p className="text-[11px] text-[#54656F] dark:text-[#8696A0] truncate font-tabular">
-                                {(m.events || []).map((ev) => `${ev.minute} ${ev.player}${ev.redCard ? ' 🟥' : ' ⚽'}`).join(' · ')}
-                              </p>
-                            )}
                           </button>
                         ))}
                       </div>
                     ) : (
                       <div className="space-y-2.5">
-                        <div className="p-2.5 rounded-xl bg-[#F6F8FA] dark:bg-[#172329] text-xs">
-                          <p className="font-bold text-[#111B21] dark:text-white">
-                            No Live Matches Right Now
-                            {nextMatchCountdown ? ` — Next Match in ${nextMatchCountdown}` : ''}
+                        <div className={`p-2.5 rounded-xl text-xs ${footballApiError ? 'bg-rose-50 dark:bg-rose-950/35 text-rose-800 dark:text-rose-200' : 'bg-[#F6F8FA] dark:bg-[#172329]'}`}>
+                          <p className="font-bold">
+                            {footballApiError ? `API Error: ${footballApiError}` : 'No Live Matches'}
                           </p>
-                          <p className="text-[11px] text-[#667781] dark:text-[#8696A0] mt-0.5">
-                            Auto-refreshing every 20s from ESPN Soccer API
+                          <p className="text-[11px] opacity-80 mt-0.5">
+                            {footballApiError
+                              ? 'Real error from API-Football (no demo fallback shown).'
+                              : 'Auto-refreshing every 60s from API-Football · Showing today\'s results below.'}
                           </p>
                         </div>
                         <div className="divide-y divide-black/6 dark:divide-white/8">
-                          {(upcomingMatches.length > 0 ? upcomingMatches : finishedMatches).slice(0, 3).map((m) => (
+                          {(finishedMatches.length > 0 ? finishedMatches : upcomingMatches).slice(0, 3).map((m) => (
                             <button
                               key={m.id}
                               type="button"
-                              onClick={() => openLiveMatchesPage()}
+                              onClick={() => openLiveMatchesPage(m)}
                               className="w-full py-2 first:pt-0 last:pb-0 text-left hover:bg-[#F6F8FA] dark:hover:bg-[#172329] rounded-lg px-1.5 -mx-1.5 cursor-pointer"
                             >
                               <div className="flex items-center justify-between text-[11px] text-[#667781]">
-                                <span>{m.league}</span>
-                                <span className="font-tabular">{m.clock}</span>
+                                <span>{m.leagueName || m.league}</span>
+                                <span className="font-tabular">{m.status} · {m.clock || m.minute}</span>
                               </div>
                               <div className="flex items-center justify-between text-xs font-bold mt-0.5">
                                 <span className="truncate">{m.homeTeam}</span>
@@ -2325,28 +2460,41 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   </button>
 
                   <div className="divide-y divide-black/6 dark:divide-white/8 text-xs font-tabular flex-1">
-                    {leagueData.rows.slice(0, 5).map((row) => (
-                      <button
-                        key={row.team}
-                        type="button"
-                        onClick={() => setSelectedTeam(resolveTeamGroupByName(row.team))}
-                        className="w-full px-5 py-2.5 flex items-center justify-between hover:bg-[#F6F8FA] dark:hover:bg-[#172329] text-left cursor-pointer transition-colors"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-5 font-bold text-[#667781]">{row.position}</span>
-                          <span className="font-sans font-bold text-[#111B21] dark:text-white truncate">
-                            {row.team}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-4 shrink-0">
-                          <span className="text-[#667781] dark:text-[#8696A0]">Pl {row.played}</span>
-                          <span className="text-[#008069] dark:text-[#25D366] font-semibold">
-                            {row.goalsDiff}
-                          </span>
-                          <span className="font-extrabold text-sm w-7 text-right">{row.points}</span>
-                        </div>
-                      </button>
-                    ))}
+                    {liveStandings.length === 0 ? (
+                      <div className="p-5 text-center space-y-1.5">
+                        <p className="font-sans font-bold text-xs text-[#111B21] dark:text-white">
+                          No live data available for this league
+                        </p>
+                        {standingsApiError && (
+                          <p className="font-sans text-[11px] text-rose-600 dark:text-rose-400">
+                            {standingsApiError}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      liveStandings.slice(0, 5).map((row) => (
+                        <button
+                          key={row.team}
+                          type="button"
+                          onClick={() => setSelectedTeam(resolveTeamGroupByName(row.team))}
+                          className="w-full px-5 py-2.5 flex items-center justify-between hover:bg-[#F6F8FA] dark:hover:bg-[#172329] text-left cursor-pointer transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="w-5 font-bold text-[#667781]">{row.rank}</span>
+                            <span className="font-sans font-bold text-[#111B21] dark:text-white truncate">
+                              {row.team}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-4 shrink-0">
+                            <span className="text-[#667781] dark:text-[#8696A0]">Pl {row.played}</span>
+                            <span className="text-[#008069] dark:text-[#25D366] font-semibold">
+                              {row.gd}
+                            </span>
+                            <span className="font-extrabold text-sm w-7 text-right">{row.points}</span>
+                          </div>
+                        </button>
+                      ))
+                    )}
                   </div>
 
                   <div className="px-4 py-2.5 bg-[#F6F8FA] dark:bg-[#172329] border-t border-black/6 dark:border-white/8 flex items-center justify-between gap-2">
@@ -2355,7 +2503,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         <button
                           key={key}
                           type="button"
-                          onClick={() => setSelectedLeague(key)}
+                          onClick={() => handleSelectLeague(key)}
                           className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                             selectedLeague === key
                               ? 'bg-[#008069] text-white'
@@ -2490,15 +2638,36 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2">
-                  <span className={`w-2 h-2 rounded-full ${liveMatches.length > 0 ? 'bg-rose-500 animate-ping' : 'bg-[#1DAA61]'}`} />
+                  <span className={`w-2 h-2 rounded-full ${filteredLiveMatches.length > 0 ? 'bg-rose-500 animate-ping' : 'bg-[#1DAA61]'}`} />
                   <span className="text-xs font-bold text-[#111B21] dark:text-white">
-                    {liveMatches.length > 0
-                      ? `${liveMatches.length} Live Matches · ${updatedAgoLabel}`
-                      : `No Live Matches Right Now${nextMatchCountdown ? ` · Next Match in ${nextMatchCountdown}` : ''} · ${updatedAgoLabel}`}
+                    {filteredLiveMatches.length > 0
+                      ? `${filteredLiveMatches.length} Live Matches · ${updatedAgoLabel}`
+                      : `No Live Matches · ${updatedAgoLabel}`}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleGoalSound}
+                    title="Toggle high-volume goal sound effect"
+                    className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      goalSoundEnabled
+                        ? 'bg-[#E7FCE3] dark:bg-[#005C4B] text-[#075E54] dark:text-[#D9FDD3]'
+                        : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#667781] dark:text-[#8696A0]'
+                    }`}
+                  >
+                    {goalSoundEnabled ? (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <VolumeX className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {goalSoundEnabled ? 'Goal Sound: HIGH' : 'Goal Sound: OFF'}
+                      {followedTeamCount > 0 ? ` (${followedTeamCount})` : ''}
+                    </span>
+                  </button>
+
                   {onRefreshLiveFootball && (
                     <button
                       type="button"
@@ -2509,100 +2678,179 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                       <span>Refresh Now</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void runWorldSearch('live football scores today worldwide', 'matches')
-                    }
-                    className="px-3.5 py-2 rounded-lg bg-[#F0F2F5] dark:bg-[#202C33] text-xs font-semibold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    <Globe className="w-3.5 h-3.5 text-[#00A884]" />
-                    <span>Search Live Scores</span>
-                  </button>
                 </div>
               </div>
 
-              {liveMatches.length === 0 && upcomingMatches.length === 0 && finishedMatches.length === 0 ? (
-                <div className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 p-8 text-center text-xs text-[#667781]">
-                  Fetching real-time matches &amp; fixtures from ESPN Soccer API...
+              {/* Real League & Live Filters */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                {(
+                  [
+                    { id: 'all', label: 'All Leagues' },
+                    { id: 'live', label: `Live Only (${liveMatches.length})` },
+                    { id: 'Uganda Premier League', label: 'Uganda Premier League' },
+                    { id: 'Premier League', label: 'Premier League' },
+                    { id: 'La Liga', label: 'La Liga' },
+                    { id: 'Champions League', label: 'Champions League' },
+                    { id: 'Europe', label: 'Europe' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setMatchFilter(f.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                      matchFilter === f.id
+                        ? 'bg-[#008069] text-white'
+                        : 'bg-white dark:bg-[#111B21] border border-black/8 dark:border-white/10 text-[#54656F] dark:text-[#AEBAC1]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Real API Error Card */}
+              {footballApiError && (
+                <div className="bg-rose-50 dark:bg-rose-950/40 rounded-2xl border border-rose-300/70 dark:border-rose-700/50 p-4 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-900 dark:text-rose-100">
+                  <div className="space-y-0.5">
+                    <p className="font-bold">API-Football Error</p>
+                    <p>{footballApiError}</p>
+                  </div>
+                  {onRefreshLiveFootball && (
+                    <button
+                      type="button"
+                      onClick={() => void onRefreshLiveFootball()}
+                      className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-semibold cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {filteredLiveMatches.length === 0 &&
+              filteredUpcomingMatches.length === 0 &&
+              filteredFinishedMatches.length === 0 ? (
+                <div className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 p-8 text-center space-y-2">
+                  <p className="text-sm font-bold text-[#111B21] dark:text-white">
+                    {matchFilter === 'live'
+                      ? 'No Live Matches'
+                      : matchFilter === 'all'
+                        ? footballApiError
+                          ? 'Unable to load matches from API-Football'
+                          : 'No Live Matches'
+                        : 'No live data available for this league'}
+                  </p>
+                  <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+                    {footballApiError
+                      ? footballApiError
+                      : matchFilter === 'Uganda Premier League'
+                        ? 'API-Football returned 0 live or today fixtures for Uganda Premier League.'
+                        : 'Showing real data only from API-Football (updates every 60s).'}
+                  </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {[...liveMatches, ...upcomingMatches, ...finishedMatches].slice(0, 24).map((m) => {
-                    const homeGroup = resolveTeamGroupByName(m.homeTeam);
-                    const awayGroup = resolveTeamGroupByName(m.awayTeam);
-                    return (
-                      <div
-                        key={m.id}
-                        className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 hover:border-[#00A884] p-5 flex flex-col justify-between space-y-4 transition-colors"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#008069] dark:text-[#25D366]">
-                            {m.league}
-                          </span>
-                          {m.status === 'LIVE' || m.status === 'HT' ? (
-                            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400 font-tabular">
-                              <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                              {m.status} {m.clock}
-                            </span>
-                          ) : (
-                            <span className="text-xs font-medium text-[#54656F] dark:text-[#8696A0] font-tabular">
-                              {m.status} · {m.clock}
-                            </span>
-                          )}
-                        </div>
+                <div className="space-y-6">
+                  {/* Live Matches Section */}
+                  {filteredLiveMatches.length === 0 && (
+                    <div className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 px-5 py-4 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-bold text-[#111B21] dark:text-white">No Live Matches</p>
+                        <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+                          No matches are currently marked LIVE by API-Football. Showing today&apos;s API results &amp; fixtures below.
+                        </p>
+                      </div>
+                      <span className="text-xs font-semibold text-[#008069] dark:text-[#25D366] shrink-0">
+                        {updatedAgoLabel}
+                      </span>
+                    </div>
+                  )}
 
-                        <div className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl bg-[#F6F8FA] dark:bg-[#172329]">
-                          <div className="min-w-0 flex-1">
-                            <p className="text-xs text-[#667781] dark:text-[#8696A0] font-tabular">
-                              {m.homeShort}
-                            </p>
-                            <p className="text-sm font-bold truncate">{m.homeTeam}</p>
-                          </div>
+                  {[
+                    { title: 'Live Matches', items: filteredLiveMatches },
+                    { title: "Today's Finished Results", items: filteredFinishedMatches },
+                    { title: "Today's Upcoming Fixtures", items: filteredUpcomingMatches },
+                  ]
+                    .filter((group) => group.items.length > 0)
+                    .map((group) => (
+                      <div key={group.title} className="space-y-3">
+                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#54656F] dark:text-[#8696A0]">
+                          {group.title} ({group.items.length})
+                        </h3>
+                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                          {group.items.slice(0, 24).map((m) => {
+                            const homeGroup = resolveTeamGroupByName(m.homeTeam);
+                            const awayGroup = resolveTeamGroupByName(m.awayTeam);
+                            return (
+                              <div
+                                key={m.id}
+                                className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 hover:border-[#00A884] p-5 flex flex-col justify-between space-y-4 transition-colors"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-bold text-[#008069] dark:text-[#25D366] truncate">
+                                    {m.leagueName || m.league}
+                                    {m.leagueCountry ? ` · ${m.leagueCountry}` : ''}
+                                  </span>
+                                  {m.status === 'LIVE' ? (
+                                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-rose-600 dark:text-rose-400 font-tabular shrink-0">
+                                      <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
+                                      LIVE {m.clock || m.minute}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs font-medium text-[#54656F] dark:text-[#8696A0] font-tabular shrink-0">
+                                      {m.status} · {m.clock || m.minute}
+                                    </span>
+                                  )}
+                                </div>
 
-                          <div className="px-3.5 py-1.5 rounded-lg bg-[#0F172A] text-white font-athletic font-bold text-lg font-tabular shrink-0">
-                            {m.status === 'UPCOMING' ? 'VS' : `${m.homeScore} - ${m.awayScore}`}
-                          </div>
+                                <div className="flex items-center justify-between gap-3 py-3 px-4 rounded-xl bg-[#F6F8FA] dark:bg-[#172329]">
+                                  <div className="min-w-0 flex-1">
+                                    <p className="text-xs text-[#667781] dark:text-[#8696A0] font-tabular">
+                                      {m.homeShort}
+                                    </p>
+                                    <p className="text-sm font-bold truncate">{m.homeTeam}</p>
+                                  </div>
 
-                          <div className="min-w-0 flex-1 text-right">
-                            <p className="text-xs text-[#667781] dark:text-[#8696A0] font-tabular">
-                              {m.awayShort}
-                            </p>
-                            <p className="text-sm font-bold truncate">{m.awayTeam}</p>
-                          </div>
-                        </div>
+                                  <div className="px-3.5 py-1.5 rounded-lg bg-[#0F172A] text-white font-athletic font-bold text-lg font-tabular shrink-0">
+                                    {m.status === 'UPCOMING' ? 'VS' : `${m.homeScore} - ${m.awayScore}`}
+                                  </div>
 
-                        {(m.events || []).length > 0 && (
-                          <p className="text-xs text-[#54656F] dark:text-[#8696A0] font-tabular">
-                            {(m.events || []).map((ev) => `${ev.minute} ${ev.player}${ev.redCard ? ' 🟥' : ' ⚽'}`).join(' · ')}
-                          </p>
-                        )}
+                                  <div className="min-w-0 flex-1 text-right">
+                                    <p className="text-xs text-[#667781] dark:text-[#8696A0] font-tabular">
+                                      {m.awayShort}
+                                    </p>
+                                    <p className="text-sm font-bold truncate">{m.awayTeam}</p>
+                                  </div>
+                                </div>
 
-                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/6 dark:border-white/8 text-xs">
-                          <span className="flex items-center gap-1 text-[#667781] dark:text-[#8696A0] truncate">
-                            <MapPin className="w-3.5 h-3.5 shrink-0" />
-                            <span className="truncate">{m.venue || m.league}</span>
-                          </span>
-                          <div className="flex items-center gap-2.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedTeam(homeGroup)}
-                              className="font-semibold text-[#54656F] dark:text-[#AEBAC1] hover:text-[#008069] cursor-pointer"
-                            >
-                              {homeGroup.shortName}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedTeam(awayGroup)}
-                              className="font-semibold text-[#54656F] dark:text-[#AEBAC1] hover:text-[#008069] cursor-pointer"
-                            >
-                              {awayGroup.shortName}
-                            </button>
-                          </div>
+                                <div className="flex items-center justify-between gap-2 pt-2 border-t border-black/6 dark:border-white/8 text-xs">
+                                  <span className="flex items-center gap-1 text-[#667781] dark:text-[#8696A0] truncate">
+                                    <MapPin className="w-3.5 h-3.5 shrink-0" />
+                                    <span className="truncate">{m.venue || m.leagueName || m.league}</span>
+                                  </span>
+                                  <div className="flex items-center gap-2.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedTeam(homeGroup)}
+                                      className="font-semibold text-[#54656F] dark:text-[#AEBAC1] hover:text-[#008069] cursor-pointer"
+                                    >
+                                      {homeGroup.shortName}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedTeam(awayGroup)}
+                                      className="font-semibold text-[#54656F] dark:text-[#AEBAC1] hover:text-[#008069] cursor-pointer"
+                                    >
+                                      {awayGroup.shortName}
+                                    </button>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    );
-                  })}
+                    ))}
                 </div>
               )}
             </div>
@@ -2784,7 +3032,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                     <button
                       key={key}
                       type="button"
-                      onClick={() => setSelectedLeague(key)}
+                      onClick={() => handleSelectLeague(key)}
                       className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                         selectedLeague === key
                           ? 'bg-[#008069] text-white'
@@ -2826,132 +3074,102 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         {leagueData.label} Standings
                       </h2>
                       <p className="text-xs text-[#667781] dark:text-[#8696A0]">
-                        {leagueData.region} · {leagueData.season} · Tap any club to open Team Details
+                        {leagueData.region} · {leagueData.season} · Real API data only
                       </p>
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="bg-[#F6F8FA] dark:bg-[#172329] text-[11px] font-bold text-[#54656F] dark:text-[#8696A0] uppercase tracking-wider">
-                          <th className="py-3 px-4">#</th>
-                          <th className="py-3 px-4">Club</th>
-                          <th className="py-3 px-3 text-right">Pl</th>
-                          <th className="py-3 px-3 text-right">W</th>
-                          <th className="py-3 px-3 text-right">D</th>
-                          <th className="py-3 px-3 text-right">L</th>
-                          <th className="py-3 px-3 text-right">GD</th>
-                          <th className="py-3 px-4 text-right">Pts</th>
-                          <th className="py-3 px-4 hidden sm:table-cell text-right">Form</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-black/6 dark:divide-white/8 text-xs font-tabular">
-                        {leagueData.rows.map((row) => (
-                          <tr
-                            key={row.team}
-                            onClick={() => setSelectedTeam(resolveTeamGroupByName(row.team))}
-                            className={`transition-colors cursor-pointer ${
-                              row.position === 1
-                                ? 'bg-[#E7FCE3]/50 dark:bg-[#005C4B]/25 font-semibold hover:bg-[#D9FDD3]/70'
-                                : 'hover:bg-[#F6F8FA] dark:hover:bg-[#172329]'
-                            }`}
-                          >
-                            <td className="py-3 px-4 font-bold">{row.position}</td>
-                            <td className="py-3 px-4 font-sans font-bold text-[#111B21] dark:text-white">
-                              <span className="hover:text-[#008069] dark:hover:text-[#25D366]">
-                                {row.team}
-                              </span>
-                              {row.position === 1 && (
-                                <span className="ml-2 text-[11px] font-semibold text-[#008069] dark:text-[#25D366]">
-                                  Leader
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3 px-3 text-right text-[#667781] dark:text-[#8696A0]">
-                              {row.played}
-                            </td>
-                            <td className="py-3 px-3 text-right">{row.won}</td>
-                            <td className="py-3 px-3 text-right">{row.drawn}</td>
-                            <td className="py-3 px-3 text-right">{row.lost}</td>
-                            <td className="py-3 px-3 text-right font-semibold text-[#008069] dark:text-[#25D366]">
-                              {row.goalsDiff}
-                            </td>
-                            <td className="py-3 px-4 text-right font-extrabold text-sm">
-                              {row.points}
-                            </td>
-                            <td className="py-3 px-4 hidden sm:table-cell">
-                              <div className="flex items-center justify-end gap-1">
-                                {row.form.map((f, idx) => (
-                                  <span
-                                    key={idx}
-                                    className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${
-                                      f === 'W'
-                                        ? 'bg-emerald-600 text-white'
-                                        : f === 'D'
-                                        ? 'bg-slate-400 text-white'
-                                        : 'bg-rose-600 text-white'
-                                    }`}
-                                  >
-                                    {f}
-                                  </span>
-                                ))}
-                              </div>
-                            </td>
+                  {liveStandings.length === 0 ? (
+                    <div className="p-8 text-center space-y-2">
+                      <p className="text-sm font-bold text-[#111B21] dark:text-white">
+                        No live data available for this league
+                      </p>
+                      {standingsApiError && (
+                        <p className="text-xs text-rose-600 dark:text-rose-400">
+                          {standingsApiError}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left border-collapse">
+                        <thead>
+                          <tr className="bg-[#F6F8FA] dark:bg-[#172329] text-[11px] font-bold text-[#54656F] dark:text-[#8696A0] uppercase tracking-wider">
+                            <th className="py-3 px-4">#</th>
+                            <th className="py-3 px-4">Club</th>
+                            <th className="py-3 px-3 text-right">Pl</th>
+                            <th className="py-3 px-3 text-right">W</th>
+                            <th className="py-3 px-3 text-right">D</th>
+                            <th className="py-3 px-3 text-right">L</th>
+                            <th className="py-3 px-3 text-right">GD</th>
+                            <th className="py-3 px-4 text-right">Pts</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-black/6 dark:divide-white/8 text-xs font-tabular">
+                          {liveStandings.map((row) => (
+                            <tr
+                              key={row.team}
+                              onClick={() => setSelectedTeam(resolveTeamGroupByName(row.team))}
+                              className={`transition-colors cursor-pointer ${
+                                row.rank === 1
+                                  ? 'bg-[#E7FCE3]/50 dark:bg-[#005C4B]/25 font-semibold hover:bg-[#D9FDD3]/70'
+                                  : 'hover:bg-[#F6F8FA] dark:hover:bg-[#172329]'
+                              }`}
+                            >
+                              <td className="py-3 px-4 font-bold">{row.rank}</td>
+                              <td className="py-3 px-4 font-sans font-bold text-[#111B21] dark:text-white">
+                                <span className="hover:text-[#008069] dark:hover:text-[#25D366]">
+                                  {row.team}
+                                </span>
+                                {row.rank === 1 && (
+                                  <span className="ml-2 text-[11px] font-semibold text-[#008069] dark:text-[#25D366]">
+                                    Leader
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-3 px-3 text-right text-[#667781] dark:text-[#8696A0]">
+                                {row.played}
+                              </td>
+                              <td className="py-3 px-3 text-right">{row.won}</td>
+                              <td className="py-3 px-3 text-right">{row.drawn}</td>
+                              <td className="py-3 px-3 text-right">{row.lost}</td>
+                              <td className="py-3 px-3 text-right font-semibold text-[#008069] dark:text-[#25D366]">
+                                {row.gd}
+                              </td>
+                              <td className="py-3 px-4 text-right font-extrabold text-sm">
+                                {row.points}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
 
-                {/* Top Scorers Sidebar (4 cols) */}
+                {/* Live Online Lookup Sidebar (4 cols - zero hardcoded stats) */}
                 <div className="lg:col-span-4 bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 p-4 space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-bold text-[#111B21] dark:text-white">
                       {leagueData.label} Top Scorers
                     </h3>
                     <span className="text-xs text-[#667781] dark:text-[#8696A0]">
-                      Goals / Assists
+                      Live Search
                     </span>
                   </div>
-
-                  <div className="divide-y divide-black/6 dark:divide-white/8">
-                    {leagueData.scorers.map((scorer) => (
-                      <button
-                        key={scorer.player}
-                        type="button"
-                        onClick={() => {
-                          const found = FAMOUS_PLAYERS.find((p) =>
-                            p.name.toLowerCase().includes(scorer.player.toLowerCase())
-                          );
-                          if (found) setSelectedPlayer(found);
-                          else void runWorldSearch(`${scorer.player} ${scorer.club} stats`, 'players');
-                        }}
-                        className="w-full py-3 first:pt-1 last:pb-1 flex items-center justify-between gap-3 text-left hover:bg-[#F6F8FA] dark:hover:bg-[#172329] rounded-lg px-1.5 -mx-1.5 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <span className="w-6 h-6 rounded-md bg-[#F0F2F5] dark:bg-[#202C33] text-xs font-bold flex items-center justify-center font-tabular shrink-0">
-                            {scorer.rank}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="text-xs font-bold truncate">{scorer.player}</p>
-                            <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate">
-                              {scorer.club}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="text-right font-tabular shrink-0">
-                          <span className="text-sm font-extrabold text-[#008069] dark:text-[#25D366]">
-                            {scorer.goals}G
-                          </span>
-                          <span className="text-xs text-[#667781] dark:text-[#8696A0] ml-1.5">
-                            {scorer.assists}A
-                          </span>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
+                  <p className="text-xs text-[#667781] dark:text-[#8696A0] leading-relaxed">
+                    Hardcoded scorer stats have been removed. Fetch real-time {leagueData.label} top scorers online.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void runWorldSearch(`${leagueData.label} top scorers current season`, 'players')
+                    }
+                    className="w-full py-2.5 px-4 rounded-xl bg-[#008069] hover:bg-[#006B57] text-white text-xs font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Fetch Live Top Scorers</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -3079,8 +3297,26 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                           </div>
                         </button>
 
-                        {/* Compact Invite & Team Info Controls */}
+                        {/* Compact Alerts, Invite & Team Info Controls */}
                         <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => void toggleTeamPush(group)}
+                            title={
+                              teamPushMap[group.id]
+                                ? `Disable goal & kickoff alerts for ${group.name}`
+                                : `Enable goal & kickoff alerts for ${group.name}`
+                            }
+                            aria-label={`Toggle goal notifications for ${group.name}`}
+                            className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+                              teamPushMap[group.id]
+                                ? 'bg-[#008069] text-white shadow-xs'
+                                : 'bg-[#F0F2F5] dark:bg-[#202C33] hover:bg-[#D8FDD2] dark:hover:bg-[#005C4B] text-[#54656F] dark:text-[#AEBAC1]'
+                            }`}
+                          >
+                            <Bell className="w-4 h-4" />
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => openInviteContactsForTeam(group)}
@@ -3136,7 +3372,9 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
-                  onClick={() => void syncLiveWorldFeed(undefined, true)}
+                  onClick={() => {
+                    if (onRefreshLiveFootball) void onRefreshLiveFootball();
+                  }}
                   disabled={liveSyncing}
                   className="px-3 py-1.5 rounded-lg bg-[#008069] hover:bg-[#006B57] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
                 >
@@ -3159,7 +3397,9 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
               {focusedLiveMatch && (
                 <div className="rounded-2xl bg-gradient-to-br from-[#0F172A] via-[#172554] to-[#064E3B] text-white p-5 space-y-4">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-[#25D366]">{focusedLiveMatch.competition}</span>
+                    <span className="font-bold text-[#25D366]">
+                      {focusedLiveMatch.leagueName || focusedLiveMatch.league}
+                    </span>
                     {renderMatchClock(focusedLiveMatch)}
                   </div>
 
@@ -3179,7 +3419,9 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                     </button>
 
                     <div className="py-2 px-4 rounded-xl bg-black/35 font-athletic text-3xl sm:text-4xl font-extrabold font-tabular">
-                      {focusedLiveMatch.score}
+                      {focusedLiveMatch.status === 'UPCOMING'
+                        ? 'VS'
+                        : `${focusedLiveMatch.homeScore} - ${focusedLiveMatch.awayScore}`}
                     </div>
 
                     <button
@@ -3197,24 +3439,10 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                     </button>
                   </div>
 
-                  {focusedLiveMatch.liveEvents && focusedLiveMatch.liveEvents.length > 0 && (
-                    <div className="pt-3 border-t border-white/15 flex flex-wrap items-center justify-center gap-2 text-xs font-tabular">
-                      <span className="text-white/70">Goal Scorers:</span>
-                      {focusedLiveMatch.liveEvents.map((ev) => (
-                        <span
-                          key={ev}
-                          className="px-2.5 py-1 rounded-lg bg-white/10 font-semibold"
-                        >
-                          ⚽ {ev}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
                   <div className="flex flex-wrap items-center justify-between gap-2 pt-2 text-xs">
                     <span className="flex items-center gap-1.5 text-white/80">
                       <MapPin className="w-3.5 h-3.5" />
-                      {focusedLiveMatch.stadium}
+                      {focusedLiveMatch.venue || focusedLiveMatch.leagueName || focusedLiveMatch.league}
                     </span>
                     <div className="flex items-center gap-2">
                       <button
@@ -3246,41 +3474,47 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                 </div>
               )}
 
-              {/* All REAL Live, Upcoming & Finished Matchday Scoreboard Grid */}
+              {/* All REAL Live, Finished & Upcoming Matchday Scoreboard Grid */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696A0]">
                     {liveMatches.length > 0
-                      ? `Live Matches (${liveMatches.length}) & Today's Schedule`
-                      : `No Live Matches Right Now${nextMatchCountdown ? ` — Next Match in ${nextMatchCountdown}` : ''}`}
+                      ? `Live Matches (${liveMatches.length}) & Today's API Results`
+                      : `No Live Matches${finishedMatches.length > 0 ? " · Today's Results Below" : ''}`}
                   </h3>
                   <span className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366]">
                     {updatedAgoLabel}
                   </span>
                 </div>
 
+                {footballApiError && (
+                  <div className="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-300/70 dark:border-rose-700/50 text-xs text-rose-900 dark:text-rose-100">
+                    <strong>API-Football Error:</strong> {footballApiError}
+                  </div>
+                )}
+
                 {liveMatches.length === 0 && upcomingMatches.length === 0 && finishedMatches.length === 0 ? (
                   <div className="p-6 rounded-xl bg-[#F8FAFC] dark:bg-[#172329] text-center text-xs text-[#667781]">
-                    Loading live football scores from ESPN Soccer API...
+                    {footballApiError ? 'Unable to load scores from API-Football.' : 'No Live Matches'}
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {[...liveMatches, ...upcomingMatches, ...finishedMatches].slice(0, 14).map((m) => (
+                    {[...liveMatches, ...finishedMatches, ...upcomingMatches].slice(0, 18).map((m) => (
                       <div
                         key={m.id}
                         className="p-3.5 rounded-xl border border-black/8 dark:border-white/10 bg-[#F8FAFC] dark:bg-[#172329] space-y-2"
                       >
                         <div className="flex items-center justify-between text-[11px] text-[#667781] dark:text-[#8696A0]">
-                          <span className="font-semibold text-[#008069] dark:text-[#25D366]">
-                            {m.league}
+                          <span className="font-semibold text-[#008069] dark:text-[#25D366] truncate">
+                            {m.leagueName || m.league}
                           </span>
-                          {m.status === 'LIVE' || m.status === 'HT' ? (
-                            <span className="inline-flex items-center gap-1 font-bold text-rose-600 font-tabular">
+                          {m.status === 'LIVE' ? (
+                            <span className="inline-flex items-center gap-1 font-bold text-rose-600 font-tabular shrink-0">
                               <span className="w-2 h-2 rounded-full bg-rose-500 animate-ping" />
-                              {m.status} {m.clock}
+                              LIVE {m.clock || m.minute}
                             </span>
                           ) : (
-                            <span className="font-tabular">{m.status} · {m.clock}</span>
+                            <span className="font-tabular shrink-0">{m.status} · {m.clock || m.minute}</span>
                           )}
                         </div>
                         <div className="flex items-center justify-between text-sm font-bold">
@@ -3290,11 +3524,6 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                           </span>
                           <span className="truncate text-right">{m.awayTeam}</span>
                         </div>
-                        {(m.events || []).length > 0 && (
-                          <p className="text-[11px] text-[#54656F] dark:text-[#8696A0] truncate font-tabular">
-                            {(m.events || []).map((ev) => `${ev.minute} ${ev.player}${ev.redCard ? ' 🟥' : ' ⚽'}`).join(' · ')}
-                          </p>
-                        )}
                       </div>
                     ))}
                   </div>
@@ -3350,129 +3579,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
         </div>
       )}
 
-      {/* ==================== MODAL 2: FULL NEWS DETAILS MODAL ==================== */}
-      {selectedNews && (
-        <div
-          onClick={() => setSelectedNews(null)}
-          className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-4"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="max-w-2xl w-full bg-white dark:bg-[#111B21] rounded-2xl border border-black/10 dark:border-white/15 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-          >
-            <div className="relative h-52 sm:h-64 bg-black shrink-0">
-              <ResilientEditorialImage
-                src={selectedNews.image}
-                alt={selectedNews.title}
-                className="w-full h-full object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
-              <button
-                type="button"
-                onClick={() => setSelectedNews(null)}
-                aria-label="Close news details"
-                className="absolute top-3.5 right-3.5 p-2 rounded-full bg-black/45 hover:bg-black/65 text-white cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-              <div className="absolute bottom-4 left-5 right-5 text-white space-y-1.5">
-                <div className="flex items-center gap-2 text-xs text-white/85 font-medium">
-                  <span className="text-[#25D366] font-bold">{selectedNews.category}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedNews.source}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{selectedNews.time}</span>
-                </div>
-                <h2 className="font-athletic text-2xl sm:text-3xl font-extrabold leading-tight">
-                  {selectedNews.title}
-                </h2>
-              </div>
-            </div>
-
-            <div className="p-5 sm:p-6 overflow-y-auto space-y-4">
-              <div className="space-y-3 text-sm leading-relaxed text-[#1E293B] dark:text-[#D1D7DB]">
-                {selectedNews.fullContent.map((para, i) => (
-                  <p key={i}>{para}</p>
-                ))}
-              </div>
-
-              {selectedNews.keyHighlights.length > 0 && (
-                <div className="rounded-xl bg-[#F6F8FA] dark:bg-[#172329] border border-black/6 dark:border-white/8 p-4 space-y-2">
-                  <h3 className="text-xs font-bold uppercase tracking-wider text-[#008069] dark:text-[#25D366]">
-                    Key Match &amp; Story Takeaways
-                  </h3>
-                  <ul className="space-y-1.5 text-xs">
-                    {selectedNews.keyHighlights.map((hl) => (
-                      <li key={hl} className="flex items-start gap-2">
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#00A884] mt-0.5 shrink-0" />
-                        <span>{hl}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="flex flex-wrap items-center gap-2.5 pt-3 border-t border-black/8 dark:border-white/10">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const title = selectedNews.title;
-                    setSelectedNews(null);
-                    void runWorldSearch(title, 'matches');
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#008069] hover:bg-[#006B57] text-white text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Globe className="w-3.5 h-3.5" />
-                  <span>Live Online Updates</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const team = resolveTeamGroupByName(selectedNews.team);
-                    setSelectedNews(null);
-                    setSelectedTeam(team);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#E7FCE3] dark:bg-[#005C4B] text-[#075E54] dark:text-[#D9FDD3] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Users className="w-3.5 h-3.5" />
-                  <span>Open {selectedNews.team}</span>
-                </button>
-
-                {onShareToChat && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const summaryText = `📰 ${selectedNews.title}\n\n${selectedNews.summary}`;
-                      setSelectedNews(null);
-                      setSharePayload(summaryText);
-                    }}
-                    className="px-4 py-2 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Share2 className="w-3.5 h-3.5 text-[#00A884]" />
-                    <span>Share to Chat</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const title = selectedNews.title;
-                    setSelectedNews(null);
-                    onOpenMirexAI(`Tell me full analysis on this football story: ${title}`);
-                  }}
-                  className="px-4 py-2 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] text-xs font-semibold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-[#00A884]" />
-                  <span>Ask Mirex AI</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== MODAL 3: FULL LEAGUE TABLE MODAL ==================== */}
+      {/* ==================== MODAL 2: FULL LEAGUE TABLE MODAL ==================== */}
       {showFullTableModal && (
         <div
           onClick={() => setShowFullTableModal(false)}
@@ -3485,10 +3592,10 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
             <div className="px-5 py-4 bg-[#008069] text-white flex items-center justify-between gap-3 shrink-0">
               <div>
                 <h2 className="font-athletic text-2xl font-extrabold leading-none">
-                  {leagueData.label} Full Table &amp; Scorers
+                  {leagueData.label} Full Table
                 </h2>
                 <p className="text-xs text-white/85 mt-0.5">
-                  {leagueData.region} · {leagueData.season} · Tap any club for Team Details
+                  {leagueData.region} · {leagueData.season} · Real API standings only
                 </p>
               </div>
               <button
@@ -3507,7 +3614,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   <button
                     key={key}
                     type="button"
-                    onClick={() => setSelectedLeague(key)}
+                    onClick={() => handleSelectLeague(key)}
                     className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 ${
                       selectedLeague === key
                         ? 'bg-[#111B21] dark:bg-white text-white dark:text-[#111B21]'
@@ -3532,85 +3639,58 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
             </div>
 
             <div className="p-5 overflow-y-auto space-y-5">
-              <div className="overflow-x-auto rounded-xl border border-black/8 dark:border-white/10">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="bg-[#F6F8FA] dark:bg-[#172329] text-[11px] font-bold text-[#54656F] dark:text-[#8696A0] uppercase tracking-wider">
-                      <th className="py-3 px-4">#</th>
-                      <th className="py-3 px-4">Club</th>
-                      <th className="py-3 px-3 text-right">Pl</th>
-                      <th className="py-3 px-3 text-right">W</th>
-                      <th className="py-3 px-3 text-right">D</th>
-                      <th className="py-3 px-3 text-right">L</th>
-                      <th className="py-3 px-3 text-right">GD</th>
-                      <th className="py-3 px-4 text-right">Pts</th>
-                      <th className="py-3 px-4 hidden sm:table-cell text-right">Form</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-black/6 dark:divide-white/8 text-xs font-tabular">
-                    {leagueData.rows.map((row) => (
-                      <tr
-                        key={row.team}
-                        onClick={() => {
-                          setShowFullTableModal(false);
-                          setSelectedTeam(resolveTeamGroupByName(row.team));
-                        }}
-                        className="hover:bg-[#E7FCE3]/45 dark:hover:bg-[#005C4B]/30 cursor-pointer transition-colors"
-                      >
-                        <td className="py-3 px-4 font-bold">{row.position}</td>
-                        <td className="py-3 px-4 font-sans font-bold text-[#111B21] dark:text-white">
-                          {row.team}
-                        </td>
-                        <td className="py-3 px-3 text-right">{row.played}</td>
-                        <td className="py-3 px-3 text-right">{row.won}</td>
-                        <td className="py-3 px-3 text-right">{row.drawn}</td>
-                        <td className="py-3 px-3 text-right">{row.lost}</td>
-                        <td className="py-3 px-3 text-right font-semibold text-[#008069] dark:text-[#25D366]">
-                          {row.goalsDiff}
-                        </td>
-                        <td className="py-3 px-4 text-right font-extrabold text-sm">{row.points}</td>
-                        <td className="py-3 px-4 hidden sm:table-cell">
-                          <div className="flex items-center justify-end gap-1">
-                            {row.form.map((f, idx) => (
-                              <span
-                                key={idx}
-                                className={`w-5 h-5 rounded text-[10px] font-bold flex items-center justify-center ${
-                                  f === 'W'
-                                    ? 'bg-emerald-600 text-white'
-                                    : f === 'D'
-                                    ? 'bg-slate-400 text-white'
-                                    : 'bg-rose-600 text-white'
-                                }`}
-                              >
-                                {f}
-                              </span>
-                            ))}
-                          </div>
-                        </td>
+              {liveStandings.length === 0 ? (
+                <div className="p-8 text-center rounded-xl border border-black/8 dark:border-white/10 space-y-2">
+                  <p className="text-sm font-bold text-[#111B21] dark:text-white">
+                    No live data available for this league
+                  </p>
+                  {standingsApiError && (
+                    <p className="text-xs text-rose-600 dark:text-rose-400">{standingsApiError}</p>
+                  )}
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-black/8 dark:border-white/10">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-[#F6F8FA] dark:bg-[#172329] text-[11px] font-bold text-[#54656F] dark:text-[#8696A0] uppercase tracking-wider">
+                        <th className="py-3 px-4">#</th>
+                        <th className="py-3 px-4">Club</th>
+                        <th className="py-3 px-3 text-right">Pl</th>
+                        <th className="py-3 px-3 text-right">W</th>
+                        <th className="py-3 px-3 text-right">D</th>
+                        <th className="py-3 px-3 text-right">L</th>
+                        <th className="py-3 px-3 text-right">GD</th>
+                        <th className="py-3 px-4 text-right">Pts</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {leagueData.scorers.map((scorer) => (
-                  <div
-                    key={scorer.player}
-                    className="p-3 rounded-xl bg-[#F6F8FA] dark:bg-[#172329] border border-black/6 dark:border-white/8 flex items-center justify-between"
-                  >
-                    <div className="min-w-0">
-                      <p className="text-xs font-bold truncate">
-                        #{scorer.rank} {scorer.player}
-                      </p>
-                      <p className="text-[11px] text-[#667781] truncate">{scorer.club}</p>
-                    </div>
-                    <span className="text-xs font-extrabold text-[#008069] dark:text-[#25D366] font-tabular shrink-0">
-                      {scorer.goals}G
-                    </span>
-                  </div>
-                ))}
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-black/6 dark:divide-white/8 text-xs font-tabular">
+                      {liveStandings.map((row) => (
+                        <tr
+                          key={row.team}
+                          onClick={() => {
+                            setShowFullTableModal(false);
+                            setSelectedTeam(resolveTeamGroupByName(row.team));
+                          }}
+                          className="hover:bg-[#E7FCE3]/45 dark:hover:bg-[#005C4B]/30 cursor-pointer transition-colors"
+                        >
+                          <td className="py-3 px-4 font-bold">{row.rank}</td>
+                          <td className="py-3 px-4 font-sans font-bold text-[#111B21] dark:text-white">
+                            {row.team}
+                          </td>
+                          <td className="py-3 px-3 text-right">{row.played}</td>
+                          <td className="py-3 px-3 text-right">{row.won}</td>
+                          <td className="py-3 px-3 text-right">{row.drawn}</td>
+                          <td className="py-3 px-3 text-right">{row.lost}</td>
+                          <td className="py-3 px-3 text-right font-semibold text-[#008069] dark:text-[#25D366]">
+                            {row.gd}
+                          </td>
+                          <td className="py-3 px-4 text-right font-extrabold text-sm">{row.points}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -3669,11 +3749,11 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                     {standing ? (
                       <>
                         <p className="text-lg font-extrabold font-tabular text-[#008069] dark:text-[#25D366]">
-                          #{standing.row.position} in {standing.league}
+                          #{standing.row.rank} in {standing.league}
                         </p>
                         <p className="text-xs text-[#54656F] dark:text-[#AEBAC1] font-tabular">
                           {standing.row.points} pts · {standing.row.won}W {standing.row.drawn}D{' '}
-                          {standing.row.lost}L · GD {standing.row.goalsDiff}
+                          {standing.row.lost}L · GD {standing.row.gd}
                         </p>
                       </>
                     ) : (
@@ -3697,15 +3777,19 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                     {nextMatch ? (
                       <>
                         <p className="text-sm font-bold truncate">
-                          {nextMatch.homeTeam} {nextMatch.score} {nextMatch.awayTeam}
+                          {nextMatch.homeTeam}{' '}
+                          {nextMatch.status === 'UPCOMING'
+                            ? 'vs'
+                            : `${nextMatch.homeScore} - ${nextMatch.awayScore}`}{' '}
+                          {nextMatch.awayTeam}
                         </p>
                         <p className="text-xs text-[#008069] dark:text-[#25D366] font-semibold">
-                          {nextMatch.date} · {nextMatch.time} →
+                          {nextMatch.status} · {nextMatch.clock || nextMatch.minute || ''} →
                         </p>
                       </>
                     ) : (
                       <p className="text-xs text-[#667781]">
-                        Check live fixtures for upcoming matchday dates
+                        No live or today match from API-Football
                       </p>
                     )}
                   </button>
@@ -3787,6 +3871,35 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   >
                     <Globe className="w-4 h-4 text-[#00A884]" />
                     <span>Online Club News</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void toggleTeamPush(selectedTeam)}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      teamPushMap[selectedTeam.id]
+                        ? 'bg-[#008069] text-white shadow-md'
+                        : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#AEBAC1] hover:bg-black/5 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Bell className={`w-4 h-4 ${teamPushMap[selectedTeam.id] ? 'animate-bounce' : ''}`} />
+                    <span>
+                      {teamPushMap[selectedTeam.id] ? 'Goal & Kickoff Push: ON' : 'Enable Goal & Kickoff Push'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      unlockAudioContext();
+                      playGoalCelebrationSound();
+                      showToastBanner('🔊 High-volume Goal sound preview!');
+                    }}
+                    title="Preview high-volume goal sound"
+                    className="px-3.5 py-2.5 rounded-xl bg-[#E7FCE3] dark:bg-[#005C4B] text-[#075E54] dark:text-[#D9FDD3] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Volume2 className="w-4 h-4" />
+                    <span>Goal Sound</span>
                   </button>
                 </div>
               </div>

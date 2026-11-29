@@ -32,7 +32,11 @@ const ICE_SERVERS: RTCConfiguration = {
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun2.l.google.com:19302' },
+    { urls: 'stun:stun3.l.google.com:19302' },
+    { urls: 'stun:stun4.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
   ],
+  iceCandidatePoolSize: 4,
 };
 
 function preferClearAudioAndVideoSdp(sdp: string): string {
@@ -97,6 +101,7 @@ export function useWebRTCCall({
 
   const localStreamRef = useRef<MediaStream | null>(null);
   const pcsRef = useRef<Record<string, RTCPeerConnection>>({});
+  const pendingIceByPeerRef = useRef<Record<string, RTCIceCandidateInit[]>>({});
   const processedSignalsRef = useRef<Set<string>>(new Set());
   const activeCallRef = useRef<CallSession | null>(null);
   const incomingCallRef = useRef<CallSession | null>(null);
@@ -239,6 +244,7 @@ export function useWebRTCCall({
     setLocalStream(null);
     Object.values(pcsRef.current).forEach((pc) => pc.close());
     pcsRef.current = {};
+    pendingIceByPeerRef.current = {};
     processedSignalsRef.current.clear();
     setRemotePeers({});
     callStartedAtRef.current = 0;
@@ -409,21 +415,48 @@ export function useWebRTCCall({
       });
 
       pc.ontrack = (event) => {
-        const [stream] = event.streams;
-        setRemotePeers((prev) => ({
-          ...prev,
-          [peerUid]: {
-            ...(prev[peerUid] || {
-              uid: peerUid,
-              displayName: 'Participant',
-              photoUrl: '',
-              micEnabled: true,
-              camEnabled: true,
-              audioLevel: 0,
-            }),
-            stream,
-          },
-        }));
+        const incomingStream =
+          event.streams && event.streams[0]
+            ? event.streams[0]
+            : new MediaStream([event.track]);
+        setRemotePeers((prev) => {
+          const existing = prev[peerUid];
+          if (!event.streams?.[0] && existing?.stream) {
+            if (!existing.stream.getTracks().some((t) => t.id === event.track.id)) {
+              existing.stream.addTrack(event.track);
+            }
+            return { ...prev };
+          }
+          return {
+            ...prev,
+            [peerUid]: {
+              ...(existing || {
+                uid: peerUid,
+                displayName: 'Participant',
+                photoUrl: '',
+                micEnabled: true,
+                camEnabled: true,
+                audioLevel: 0,
+              }),
+              stream: incomingStream,
+            },
+          };
+        });
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        const state = pc.iceConnectionState;
+        if (state === 'connected' || state === 'completed') {
+          setCallPhase('connected');
+          setMediaNotice(null);
+        } else if (state === 'failed') {
+          setMediaNotice('Reconnecting audio/video across networks...');
+          try {
+            pc.restartIce?.();
+          } catch {
+            // Ignore restartIce errors on older browsers
+          }
+        }
       };
 
       pc.onicecandidate = (event) => {
@@ -442,6 +475,22 @@ export function useWebRTCCall({
       return pc;
     },
     [currentUid, isCloudMode, mediaQuality]
+  );
+
+  const flushPendingIceCandidates = useCallback(
+    async (peerUid: string, pc: RTCPeerConnection) => {
+      const queued = pendingIceByPeerRef.current[peerUid];
+      if (!queued || queued.length === 0 || !pc.remoteDescription) return;
+      delete pendingIceByPeerRef.current[peerUid];
+      for (const candidate of queued) {
+        try {
+          await pc.addIceCandidate(new RTCIceCandidate(candidate));
+        } catch {
+          // Ignore stale ICE candidate
+        }
+      }
+    },
+    []
   );
 
   // Sync active cloud call participants & WebRTC signals
@@ -526,6 +575,7 @@ export function useWebRTCCall({
             const parsed = JSON.parse(sig.payload as string);
             if (sig.kind === 'offer') {
               await pc.setRemoteDescription(new RTCSessionDescription(parsed));
+              await flushPendingIceCandidates(peerUid, pc);
               const answer = await pc.createAnswer();
               answer.sdp = answer.sdp ? preferClearAudioAndVideoSdp(answer.sdp) : answer.sdp;
               await pc.setLocalDescription(answer);
@@ -541,9 +591,17 @@ export function useWebRTCCall({
             } else if (sig.kind === 'answer') {
               if (!pc.currentRemoteDescription) {
                 await pc.setRemoteDescription(new RTCSessionDescription(parsed));
+                await flushPendingIceCandidates(peerUid, pc);
               }
             } else if (sig.kind === 'ice') {
-              await pc.addIceCandidate(new RTCIceCandidate(parsed));
+              if (!pc.remoteDescription) {
+                pendingIceByPeerRef.current[peerUid] = [
+                  ...(pendingIceByPeerRef.current[peerUid] || []),
+                  parsed,
+                ];
+              } else {
+                await pc.addIceCandidate(new RTCIceCandidate(parsed));
+              }
             }
           } catch (e) {
             console.error('WebRTC signal error:', e);
@@ -558,7 +616,7 @@ export function useWebRTCCall({
       unsubParts();
       unsubSignals();
     };
-  }, [activeCall, currentUid, getOrCreatePeerConnection, isCloudMode]);
+  }, [activeCall, currentUid, flushPendingIceCandidates, getOrCreatePeerConnection, isCloudMode]);
 
   const startCall = useCallback(
     async (opts: {
@@ -834,12 +892,66 @@ export function useWebRTCCall({
   const switchCamera = useCallback(async () => {
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
     setFacingMode(nextFacing);
-    if (!camEnabled) return;
-    if (localStreamRef.current) {
-      localStreamRef.current.getVideoTracks().forEach((t) => t.stop());
+    if (!camEnabled || !navigator.mediaDevices?.getUserMedia) return;
+
+    try {
+      const videoStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: mediaQuality === 'hd' ? { ideal: 1280, max: 1920 } : { ideal: 640 },
+          height: mediaQuality === 'hd' ? { ideal: 720, max: 1080 } : { ideal: 480 },
+          frameRate: { ideal: 30, max: 30 },
+          facingMode: nextFacing,
+        },
+        audio: false,
+      });
+      const newVideoTrack = videoStream.getVideoTracks()[0];
+      if (!newVideoTrack) return;
+
+      const currentStream = localStreamRef.current;
+      if (currentStream) {
+        currentStream.getVideoTracks().forEach((oldTrack) => {
+          oldTrack.stop();
+          currentStream.removeTrack(oldTrack);
+        });
+        currentStream.addTrack(newVideoTrack);
+        setLocalStream(new MediaStream(currentStream.getTracks()));
+      } else {
+        localStreamRef.current = videoStream;
+        setLocalStream(videoStream);
+      }
+
+      // Replace outgoing video track on every active RTCPeerConnection without dropping audio
+      await Promise.all(
+        Object.values(pcsRef.current).map(async (pc) => {
+          const videoSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+          if (videoSender) {
+            await videoSender.replaceTrack(newVideoTrack);
+          } else if (localStreamRef.current) {
+            pc.addTrack(newVideoTrack, localStreamRef.current);
+          }
+        })
+      );
+    } catch {
+      setMediaNotice('Could not switch camera on this device.');
     }
-    await acquireMedia(true, nextFacing);
-  }, [acquireMedia, camEnabled, facingMode]);
+  }, [camEnabled, facingMode, mediaQuality]);
+
+  // Wire Service Worker notification "Accept" / "Decline" actions to live incoming calls
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const type = event.data?.type;
+      if (type === 'MIREX_ACCEPT_CALL' && incomingCallRef.current) {
+        void acceptIncomingCall();
+      } else if (type === 'MIREX_DECLINE_CALL' && incomingCallRef.current) {
+        void declineIncomingCall();
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [acceptIncomingCall, declineIncomingCall]);
 
   const invitePeerToCall = useCallback(
     async (peerUid: string, peerName: string) => {

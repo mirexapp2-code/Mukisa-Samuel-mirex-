@@ -2,16 +2,25 @@ import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getDatabase, type Database } from 'firebase/database';
 import { doc, getDocFromServer, getFirestore, Timestamp } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+
+const firebaseConfig = {
+  apiKey: "AIzaSyBkDXdjCyHd1GMIyjsrmAYAi0vf3faznsg",
+  authDomain: "netfly-33c03.firebaseapp.com",
+  projectId: "netfly-33c03",
+  storageBucket: "netfly-33c03.firebasestorage.app",
+  messagingSenderId: "778479302209",
+  appId: "1:778479302209:web:4c379a9cea70367a2938c0",
+  measurementId: "G-4PEKL6XKV7"
+};
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+export const db = getFirestore(app);
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export const FIREBASE_PROJECT_ID = firebaseConfig.projectId;
-export const FIRESTORE_DATABASE_ID = firebaseConfig.firestoreDatabaseId;
+export const FIRESTORE_DATABASE_ID = '';
 export const FIREBASE_AUTH_DOMAIN = firebaseConfig.authDomain;
 
 const configuredRtdbUrl =
