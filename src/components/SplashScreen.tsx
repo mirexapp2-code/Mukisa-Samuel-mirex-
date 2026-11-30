@@ -8,8 +8,8 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
   const [fading, setFading] = useState(false);
 
   useEffect(() => {
-    const fadeTimer = setTimeout(() => setFading(true), 820);
-    const doneTimer = setTimeout(() => onDone(), 1000);
+    const fadeTimer = setTimeout(() => setFading(true), 3700);
+    const doneTimer = setTimeout(() => onDone(), 4000);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);
@@ -19,17 +19,17 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
   return (
     <div
       aria-label="Loading Mirex"
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#008069] to-[#005C4B] dark:from-[#0B141A] dark:via-[#0F231E] dark:to-[#0B141A] py-12 transition-opacity duration-200 ${
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#008069] to-[#005C4B] dark:from-[#0B141A] dark:via-[#0F231E] dark:to-[#0B141A] py-12 transition-opacity duration-300 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
       <div />
 
       <div className="flex flex-col items-center gap-4">
-        <div className="w-22 h-22 rounded-[26px] bg-gradient-to-br from-[#25D366] to-[#00A884] flex items-center justify-center shadow-2xl shadow-black/25 ring-4 ring-white/15">
+        <div className="w-24 h-24 rounded-[28px] bg-gradient-to-br from-[#25D366] to-[#00A884] flex items-center justify-center shadow-2xl shadow-black/30 ring-4 ring-white/20">
           <svg
             viewBox="0 0 48 48"
-            className="w-12 h-12 text-white"
+            className="w-14 h-14 text-white"
             fill="none"
             aria-hidden="true"
           >
@@ -48,19 +48,20 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
             />
           </svg>
         </div>
-        <span className="font-display text-2xl font-bold tracking-tight text-white">
+        <span className="font-display text-3xl font-extrabold tracking-tight text-white">
           Mirex
         </span>
       </div>
 
-      <div className="flex flex-col items-center gap-1">
+      <div className="flex flex-col items-center gap-1 text-center px-4">
         <span className="text-xs text-[#D9FDD3]/80 tracking-wide">
           encrypted messaging
         </span>
-        <span className="font-display text-sm font-bold tracking-wider text-[#25D366]">
-          MIREX
+        <span className="text-xs font-medium tracking-wide text-white/90">
+          from Mukisa Samuel The Company, Busamaga, Mbale Uganda
         </span>
       </div>
     </div>
   );
 }
+
