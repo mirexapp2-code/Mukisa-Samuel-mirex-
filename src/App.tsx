@@ -40,6 +40,7 @@ import { MirexAIModal } from './components/MirexAIModal';
 import { MusicPlayerOverlay } from './components/MusicPlayerOverlay';
 import { PhotosView } from './components/PhotosView';
 import { ProfileView } from './components/ProfileView';
+import { PromPaymentModal, type PromTargetOption } from './components/PromPaymentModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { StatusView } from './components/StatusView';
@@ -155,6 +156,34 @@ function MirexApp() {
   const [dailyQuizOpen, setDailyQuizOpen] = useState(false);
   const [referEarnOpen, setReferEarnOpen] = useState(false);
   const [goldModalOpen, setGoldModalOpen] = useState(false);
+  const [promModalOpen, setPromModalOpen] = useState(false);
+
+  const promSelectableTargets = useMemo<PromTargetOption[]>(() => {
+    const byId = new Map<string, PromTargetOption>();
+    store.conversations.forEach((c) => {
+      if (c.id.startsWith('sys_') || (c.type === 'direct' && c.creatorId === 'mirex_official')) {
+        return;
+      }
+      byId.set(c.id, {
+        id: c.id,
+        title: c.title || 'Chat',
+        chatType: c.type === 'group' ? 'group' : 'direct',
+      });
+    });
+    groupsAndProm.officialGroups.forEach((g) => {
+      const cid = g.conversationId || g.id;
+      if (!byId.has(cid)) {
+        byId.set(cid, { id: cid, title: g.title, chatType: 'group' });
+      }
+    });
+    groupsAndProm.communityGroups.forEach((g) => {
+      const cid = g.conversationId || g.id;
+      if (!byId.has(cid)) {
+        byId.set(cid, { id: cid, title: g.title, chatType: 'group' });
+      }
+    });
+    return Array.from(byId.values());
+  }, [groupsAndProm.communityGroups, groupsAndProm.officialGroups, store.conversations]);
 
   useEffect(() => {
     if (!store.authReady) return;
@@ -410,6 +439,7 @@ function MirexApp() {
           onOpenInvite={() => openContacts('invite')}
           onUnblockUser={store.unblockUser}
           promHistory={groupsAndProm.myPromHistory}
+          onOpenPromModal={() => setPromModalOpen(true)}
           onUpdateProfile={store.updateProfile}
         />
       );
@@ -496,6 +526,7 @@ function MirexApp() {
             }
             onSignIn={() => setAuthModalOpen(true)}
             activePromCrowns={groupsAndProm.activePromCrowns}
+            onOpenPromModal={() => setPromModalOpen(true)}
           />
         );
       case 'livechat':
@@ -1476,6 +1507,38 @@ function MirexApp() {
           void store.updateProfile({ chatWallpaper: 'gold_premium' })
         }
         onNotify={store.notify}
+      />
+
+      {/* Global Prom King / Queen Payment Modal (from Chats List or Profile) */}
+      <PromPaymentModal
+        open={promModalOpen}
+        onClose={() => setPromModalOpen(false)}
+        conversationId={promSelectableTargets[0]?.id || ''}
+        conversationTitle={promSelectableTargets[0]?.title || 'Select Group or Chat'}
+        chatType={promSelectableTargets[0]?.chatType || 'group'}
+        currentUid={store.currentUid}
+        userDisplayName={store.userPublic.displayName || 'Mirex User'}
+        isCloudMode={store.isCloudMode}
+        activeKing={null}
+        activeQueen={null}
+        activeMonarch={null}
+        selectableTargets={promSelectableTargets}
+        activePromCrowns={groupsAndProm.activePromCrowns}
+        onEnsureTargetJoined={async (targetId) => {
+          const alreadyConv = store.conversations.some((c) => c.id === targetId);
+          if (alreadyConv) return;
+          const matchedGroup = groupsAndProm.discoverableGroups.find(
+            (g) => (g.conversationId || g.id) === targetId || g.id === targetId
+          );
+          if (matchedGroup) {
+            await groupsAndProm.joinDiscoverableGroup(
+              matchedGroup,
+              store.ensureLocalGroupConversation
+            );
+          }
+        }}
+        onClaimCrownAfterPayment={groupsAndProm.claimPromCrownAfterPayment}
+        onRequireSignIn={() => setAuthModalOpen(true)}
       />
 
       {/* Offline Status Banner */}

@@ -366,7 +366,7 @@ export function useGroupsAndProm({
             photoUrl: (group.photoUrl || '').slice(0, 300000),
             creatorId: group.category === 'official' ? 'mirex_official' : currentUid,
             participantIds: [currentUid],
-            adminIds: [group.category === 'official' ? 'mirex_official' : currentUid],
+            adminIds: group.category === 'official' ? ['mirex_official', currentUid] : [currentUid],
             lastMessageText: `Joined ${group.title}`,
             lastMessageSenderId: currentUid,
             lastMessageAt: serverTimestamp(),

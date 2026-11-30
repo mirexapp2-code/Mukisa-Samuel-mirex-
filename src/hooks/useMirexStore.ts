@@ -3360,7 +3360,10 @@ export function useMirexStore() {
           photoUrl: group.photoUrl || '',
           creatorId: group.creatorId || 'mirex_official',
           participantIds: Array.from(new Set([...(group.memberIds || []), currentUid])),
-          adminIds: [group.creatorId || currentUid],
+          adminIds:
+            group.creatorId === 'mirex_official'
+              ? ['mirex_official', currentUid]
+              : [group.creatorId || currentUid],
           lastMessageText: `Joined ${group.title}`,
           lastMessageSenderId: currentUid,
           lastMessageAt: nowMs,

@@ -58,6 +58,7 @@ interface ProfileViewProps {
   onOpenInvite: () => void;
   onUnblockUser?: (uid: string, name?: string) => void;
   promHistory?: PromHistoryEntry[];
+  onOpenPromModal?: () => void;
   onUpdateProfile: (updates: {
     displayName?: string;
     about?: string;
@@ -91,6 +92,7 @@ export function ProfileView({
   contacts = [],
   peerProfiles = {},
   promHistory = [],
+  onOpenPromModal,
   onBack,
   onSignIn,
   onSignOut,
@@ -699,9 +701,20 @@ export function ProfileView({
                 {promHistory.length === 1 ? 'Time' : 'Times'}
               </span>
             </div>
-            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold tabular-nums">
-              {promHistory.length}
-            </span>
+            <div className="flex items-center gap-2 shrink-0">
+              {onOpenPromModal && (
+                <button
+                  type="button"
+                  onClick={onOpenPromModal}
+                  className="px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[#451A03] text-[10.5px] font-black shadow-xs hover:brightness-105 cursor-pointer"
+                >
+                  Wear Crown · 5,000/=
+                </button>
+              )}
+              <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold tabular-nums">
+                {promHistory.length}
+              </span>
+            </div>
           </div>
 
           {promHistory.length === 0 ? (

@@ -1654,7 +1654,7 @@ async function startServer() {
     }
 
     const flwKey = process.env.FLW_SECRET_KEY?.trim();
-    if (flwKey && ref.startsWith('MIREX_GOLD_')) {
+    if (flwKey && (ref.startsWith('MIREX_PAY_') || ref.startsWith('MIREX_GOLD_'))) {
       try {
         const verifyResp = await fetch(
           `https://api.flutterwave.com/v3/transactions/verify_by_reference?tx_ref=${encodeURIComponent(ref)}`,

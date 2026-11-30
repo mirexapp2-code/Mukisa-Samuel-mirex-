@@ -84,6 +84,7 @@ interface ChatListPaneProps {
   onToggleTheme: () => void;
   onSignIn: () => void;
   activePromCrowns?: PromCrown[];
+  onOpenPromModal?: () => void;
 }
 
 function HighlightMatch({ text, query }: { text: string; query: string }) {
@@ -145,6 +146,7 @@ export function ChatListPane({
   onToggleTheme,
   onSignIn,
   activePromCrowns = [],
+  onOpenPromModal,
 }: ChatListPaneProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [chatFilter, setChatFilter] = useState<'all' | 'unread' | 'favorites' | 'groups'>('all');
@@ -811,19 +813,45 @@ export function ChatListPane({
         {!showArchived && !showStarredView && !trimmedQuery && (
           <div className="mx-3 mt-1.5 mb-1.5 p-2.5 rounded-2xl bg-gradient-to-r from-amber-500/12 via-yellow-400/10 to-amber-500/12 border border-amber-500/30">
             {activePromCrowns.length === 0 ? (
-              <div className="flex items-center gap-2 text-xs text-[#54656F] dark:text-[#E9EDEF]">
-                <span className="w-7 h-7 rounded-full bg-amber-500/20 flex items-center justify-center shrink-0">
-                  <Crown className="w-4 h-4 text-amber-500" />
-                </span>
-                <p className="text-[11.5px] font-medium leading-snug">
-                  No Prom King/Queen yet - Be the first to pay 5000/= and wear the crown 👑
-                </p>
+              <div className="flex items-center justify-between gap-2 text-xs text-[#54656F] dark:text-[#E9EDEF]">
+                <button
+                  type="button"
+                  onClick={() => onOpenPromModal?.()}
+                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                >
+                  <span className="w-7 h-7 rounded-full bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-500 flex items-center justify-center shrink-0 shadow-[0_0_10px_rgba(245,158,11,0.5)]">
+                    <Crown className="w-4 h-4 text-[#451A03]" />
+                  </span>
+                  <p className="text-[11.5px] font-semibold leading-snug">
+                    No Prom King/Queen yet - Be the first to pay 5000/= and wear the crown 👑
+                  </p>
+                </button>
+                {onOpenPromModal && (
+                  <button
+                    type="button"
+                    onClick={onOpenPromModal}
+                    className="px-2.5 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[#451A03] text-[10.5px] font-black shadow-[0_0_10px_rgba(245,158,11,0.55)] hover:brightness-105 shrink-0 cursor-pointer"
+                  >
+                    PAY 5000/=
+                  </button>
+                )}
               </div>
             ) : (
               <div className="space-y-1.5">
-                <div className="flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                  <Crown className="w-3.5 h-3.5 text-amber-500 drop-shadow-[0_0_6px_rgba(245,158,11,0.8)]" />
-                  <span>Prom Kings &amp; Queens of the Week</span>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                    <Crown className="w-3.5 h-3.5 text-amber-500 drop-shadow-[0_0_6px_rgba(245,158,11,0.8)]" />
+                    <span>Prom Kings &amp; Queens of the Week</span>
+                  </div>
+                  {onOpenPromModal && (
+                    <button
+                      type="button"
+                      onClick={onOpenPromModal}
+                      className="px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[#451A03] text-[10px] font-black shadow-xs hover:brightness-105 shrink-0 cursor-pointer"
+                    >
+                      Wear Crown 👑
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
                   {activePromCrowns.map((crown) => (

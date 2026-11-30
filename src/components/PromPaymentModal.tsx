@@ -1,6 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Crown, Loader2, ShieldCheck, Smartphone, X } from 'lucide-react';
 import type { PromCrown } from '../types/mirex';
+
+export interface PromTargetOption {
+  id: string;
+  title: string;
+  chatType: 'direct' | 'group';
+}
 
 interface PromPaymentModalProps {
   open: boolean;
@@ -14,6 +20,9 @@ interface PromPaymentModalProps {
   activeKing: PromCrown | null;
   activeQueen: PromCrown | null;
   activeMonarch: PromCrown | null;
+  selectableTargets?: PromTargetOption[];
+  activePromCrowns?: PromCrown[];
+  onEnsureTargetJoined?: (targetId: string) => Promise<void>;
   onClaimCrownAfterPayment: (params: {
     conversationId: string;
     conversationTitle: string;
@@ -37,11 +46,51 @@ export function PromPaymentModal({
   activeKing,
   activeQueen,
   activeMonarch,
+  selectableTargets,
+  activePromCrowns,
+  onEnsureTargetJoined,
   onClaimCrownAfterPayment,
   onRequireSignIn,
 }: PromPaymentModalProps) {
+  const [selectedTargetId, setSelectedTargetId] = useState(
+    conversationId || selectableTargets?.[0]?.id || ''
+  );
+
+  const activeTarget = useMemo<PromTargetOption>(() => {
+    if (selectableTargets && selectableTargets.length > 0) {
+      const found = selectableTargets.find((t) => t.id === selectedTargetId);
+      if (found) return found;
+      if (conversationId) {
+        return { id: conversationId, title: conversationTitle, chatType };
+      }
+      return selectableTargets[0];
+    }
+    return { id: conversationId, title: conversationTitle, chatType };
+  }, [chatType, conversationId, conversationTitle, selectableTargets, selectedTargetId]);
+
+  const { resolvedKing, resolvedQueen, resolvedMonarch } = useMemo(() => {
+    if (activePromCrowns) {
+      const now = Date.now();
+      const list = activePromCrowns.filter(
+        (c) => c.conversationId === activeTarget.id && c.expiresAt > now
+      );
+      const king = list.find((c) => c.role === 'king') || null;
+      const queen = list.find((c) => c.role === 'queen') || null;
+      return {
+        resolvedKing: king,
+        resolvedQueen: queen,
+        resolvedMonarch: king || queen || null,
+      };
+    }
+    return {
+      resolvedKing: activeKing,
+      resolvedQueen: activeQueen,
+      resolvedMonarch: activeMonarch,
+    };
+  }, [activeKing, activeMonarch, activePromCrowns, activeQueen, activeTarget.id]);
+
   const defaultGender: 'male' | 'female' =
-    chatType === 'group' && activeKing && !activeQueen ? 'female' : 'male';
+    activeTarget.chatType === 'group' && resolvedKing && !resolvedQueen ? 'female' : 'male';
 
   const [gender, setGender] = useState<'male' | 'female'>(defaultGender);
   const [provider, setProvider] = useState<'mtn' | 'airtel'>('mtn');
@@ -60,22 +109,50 @@ export function PromPaymentModal({
       setClaimedCrown(null);
       setSubmitting(false);
     } else {
+      const initialId = conversationId || selectableTargets?.[0]?.id || '';
+      setSelectedTargetId(initialId);
       setGender(
-        chatType === 'group' && activeKing && !activeQueen ? 'female' : 'male'
+        activeTarget.chatType === 'group' && resolvedKing && !resolvedQueen ? 'female' : 'male'
       );
     }
-  }, [open, chatType, activeKing, activeQueen]);
+  }, [open, conversationId, selectableTargets, activeTarget.chatType, resolvedKing, resolvedQueen]);
+
+  useEffect(() => {
+    setGender(
+      activeTarget.chatType === 'group' && resolvedKing && !resolvedQueen ? 'female' : 'male'
+    );
+  }, [activeTarget.id, activeTarget.chatType, resolvedKing, resolvedQueen]);
 
   const isSlotBlocked =
-    chatType === 'direct'
-      ? Boolean(activeMonarch)
+    !activeTarget.id ||
+    (activeTarget.chatType === 'direct'
+      ? Boolean(resolvedMonarch)
       : gender === 'male'
-        ? Boolean(activeKing)
-        : Boolean(activeQueen);
+        ? Boolean(resolvedKing)
+        : Boolean(resolvedQueen));
+
+  const claimTargetCrown = async (paymentRef: string) => {
+    if (onEnsureTargetJoined) {
+      await onEnsureTargetJoined(activeTarget.id);
+    }
+    return onClaimCrownAfterPayment({
+      conversationId: activeTarget.id,
+      conversationTitle: activeTarget.title,
+      chatType: activeTarget.chatType,
+      gender,
+      provider,
+      paymentRef,
+    });
+  };
 
   const handlePayAndClaim = async () => {
     setErrorMsg(null);
     setStatusMsg(null);
+
+    if (!activeTarget.id) {
+      setErrorMsg('Please select a group or chat first.');
+      return;
+    }
 
     if (!isCloudMode) {
       setErrorMsg('Please sign in first before paying via MTN MoMo or Airtel Money.');
@@ -85,7 +162,7 @@ export function PromPaymentModal({
 
     if (isSlotBlocked) {
       setErrorMsg(
-        chatType === 'direct'
+        activeTarget.chatType === 'direct'
           ? 'This chat already has an active Prom King or Queen for the week.'
           : `The Prom ${gender === 'male' ? 'King' : 'Queen'} slot for this group is already taken until it expires.`
       );
@@ -109,9 +186,14 @@ export function PromPaymentModal({
           phone: cleanedPhone,
           uid: currentUid,
           displayName: userDisplayName,
-          purpose: `${roleLabel} (7 Days) - ${conversationTitle.slice(0, 28)}`,
+          purpose: `${roleLabel} (7 Days) - ${activeTarget.title.slice(0, 28)}`,
         }),
       });
+      const contentType = resp.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        setErrorMsg('Mobile Money checkout requires the Mirex payment backend server.');
+        return;
+      }
       const json = (await resp.json()) as {
         referenceId?: string;
         status?: string;
@@ -141,17 +223,12 @@ export function PromPaymentModal({
         const stResp = await fetch(
           `/api/payments/momo/status/${encodeURIComponent(json.referenceId)}`
         );
+        const stContentType = stResp.headers.get('content-type') || '';
+        if (!stContentType.includes('application/json')) continue;
         const stJson = (await stResp.json()) as { status?: string; reason?: string };
 
         if (stJson.status === 'SUCCESSFUL') {
-          const won = await onClaimCrownAfterPayment({
-            conversationId,
-            conversationTitle,
-            chatType,
-            gender,
-            provider,
-            paymentRef: json.referenceId,
-          });
+          const won = await claimTargetCrown(json.referenceId);
           setClaimedCrown(won);
           setStatusMsg(
             `Payment verified! You are now ${roleLabel} of the Week for 7 days!`
@@ -186,16 +263,18 @@ export function PromPaymentModal({
       const stResp = await fetch(
         `/api/payments/momo/status/${encodeURIComponent(pollingRef)}`
       );
-      const stJson = (await stResp.json()) as { status?: string; reason?: string };
+      const stContentType = stResp.headers.get('content-type') || '';
+      if (!stContentType.includes('application/json')) {
+        setErrorMsg('Mobile Money verification server unavailable on this host.');
+        return;
+      }
+      const stJson = (await stResp.json()) as { status?: string; reason?: string; error?: string };
+      if (!stResp.ok) {
+        setErrorMsg(stJson.error || 'Failed to verify payment.');
+        return;
+      }
       if (stJson.status === 'SUCCESSFUL') {
-        const won = await onClaimCrownAfterPayment({
-          conversationId,
-          conversationTitle,
-          chatType,
-          gender,
-          provider,
-          paymentRef: pollingRef,
-        });
+        const won = await claimTargetCrown(pollingRef);
         setClaimedCrown(won);
         setStatusMsg('Payment confirmed! Crown awarded for 7 days!');
         setPollingRef(null);
@@ -221,9 +300,9 @@ export function PromPaymentModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-white dark:bg-[#111B21] rounded-2xl border border-amber-500/35 shadow-2xl overflow-hidden"
+        className="w-full max-w-md bg-white dark:bg-[#111B21] rounded-2xl border border-amber-500/35 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
       >
-        <div className="px-5 py-4 bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 text-[#231702] flex items-center justify-between gap-3">
+        <div className="px-5 py-4 bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 text-[#231702] flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="w-9 h-9 rounded-full bg-white/30 flex items-center justify-center shrink-0">
               <Crown className="w-5 h-5 text-[#231702]" />
@@ -233,7 +312,7 @@ export function PromPaymentModal({
                 Wear the Crown — 5,000 UGX
               </h3>
               <p className="text-[11px] font-semibold opacity-90 truncate">
-                {conversationTitle} · First to pay wins for 7 days
+                {activeTarget.title || 'Choose Group or Chat'} · First to pay wins for 7 days
               </p>
             </div>
           </div>
@@ -247,7 +326,7 @@ export function PromPaymentModal({
           </button>
         </div>
 
-        <div className="p-5 space-y-4">
+        <div className="p-5 space-y-4 overflow-y-auto">
           {claimedCrown ? (
             <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 to-yellow-500/15 border border-amber-500/40 text-center space-y-2">
               <Crown className="w-10 h-10 text-amber-500 mx-auto animate-bounce" />
@@ -255,7 +334,7 @@ export function PromPaymentModal({
                 {claimedCrown.role === 'queen' ? '👑 Prom Queen of the Week' : '👑 Prom King of the Week'}
               </p>
               <p className="text-xs text-[#54656F] dark:text-[#AEBAC1]">
-                Your gold crown is now shining at the top of <strong>{conversationTitle}</strong> and across the Chat List for 7 days!
+                Your gold crown is now shining at the top of <strong>{activeTarget.title}</strong> and across the Chat List for 7 days!
               </p>
               <button
                 type="button"
@@ -272,11 +351,31 @@ export function PromPaymentModal({
                   No Voting. First to Pay 5,000 UGX Wins!
                 </p>
                 <p>
-                  {chatType === 'group'
+                  {activeTarget.chatType === 'group'
                     ? 'This group has 2 royal spots: 1 Prom King (Male) and 1 Prom Queen (Female). Each crown lasts 7 days.'
                     : 'In 1-on-1 chats, ONLY 1 crown exists: the first person to pay becomes Prom King or Prom Queen for 7 days.'}
                 </p>
               </div>
+
+              {selectableTargets && selectableTargets.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold text-[#111B21] dark:text-white">
+                    Choose Group or Chat for Crown
+                  </label>
+                  <select
+                    value={activeTarget.id}
+                    onChange={(e) => setSelectedTargetId(e.target.value)}
+                    className="w-full h-11 px-3 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] border border-black/10 dark:border-white/10 text-sm font-medium text-[#111B21] dark:text-white focus:outline-none focus:border-amber-500"
+                  >
+                    {selectableTargets.map((target) => (
+                      <option key={target.id} value={target.id}>
+                        {target.chatType === 'group' ? '👥 ' : '💬 '}
+                        {target.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
 
               {/* Select Role / Gender */}
               <div className="space-y-1.5">
@@ -286,7 +385,7 @@ export function PromPaymentModal({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    disabled={chatType === 'group' ? Boolean(activeKing) : Boolean(activeMonarch)}
+                    disabled={activeTarget.chatType === 'group' ? Boolean(resolvedKing) : Boolean(resolvedMonarch)}
                     onClick={() => setGender('male')}
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                       gender === 'male'
@@ -296,14 +395,16 @@ export function PromPaymentModal({
                   >
                     <p className="text-xs font-extrabold">👑 Prom King</p>
                     <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
-                      {chatType === 'group' && activeKing
-                        ? `Taken by ${activeKing.winnerName}`
-                        : 'Male · 5,000 UGX'}
+                      {activeTarget.chatType === 'group' && resolvedKing
+                        ? `Taken by ${resolvedKing.winnerName}`
+                        : activeTarget.chatType === 'direct' && resolvedMonarch
+                          ? `Taken by ${resolvedMonarch.winnerName}`
+                          : 'Male · 5,000 UGX'}
                     </p>
                   </button>
                   <button
                     type="button"
-                    disabled={chatType === 'group' ? Boolean(activeQueen) : Boolean(activeMonarch)}
+                    disabled={activeTarget.chatType === 'group' ? Boolean(resolvedQueen) : Boolean(resolvedMonarch)}
                     onClick={() => setGender('female')}
                     className={`p-3 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
                       gender === 'female'
@@ -313,9 +414,11 @@ export function PromPaymentModal({
                   >
                     <p className="text-xs font-extrabold">👑 Prom Queen</p>
                     <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
-                      {chatType === 'group' && activeQueen
-                        ? `Taken by ${activeQueen.winnerName}`
-                        : 'Female · 5,000 UGX'}
+                      {activeTarget.chatType === 'group' && resolvedQueen
+                        ? `Taken by ${resolvedQueen.winnerName}`
+                        : activeTarget.chatType === 'direct' && resolvedMonarch
+                          ? `Taken by ${resolvedMonarch.winnerName}`
+                          : 'Female · 5,000 UGX'}
                     </p>
                   </button>
                 </div>
@@ -367,6 +470,24 @@ export function PromPaymentModal({
                   />
                 </div>
               </div>
+
+              {!isCloudMode && onRequireSignIn && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-amber-900 dark:text-amber-200">
+                    Sign in required so your crown syncs live across devices.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onRequireSignIn();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500 text-[#231702] text-xs font-bold shrink-0 cursor-pointer"
+                  >
+                    Sign In
+                  </button>
+                </div>
+              )}
 
               {statusMsg && (
                 <div className="p-3 rounded-xl bg-[#EEF8F2] dark:bg-[#172C24] border border-[#00A884]/30 text-xs text-[#075E54] dark:text-[#25D366] flex items-start gap-2">

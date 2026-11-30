@@ -1352,7 +1352,8 @@ export function ChatWindow({
         : 'typing...';
 
   const isOfficialSystemChat =
-    conversation.id.startsWith('sys_') || conversation.creatorId === 'mirex_official';
+    conversation.id.startsWith('sys_') ||
+    (conversation.type === 'direct' && conversation.creatorId === 'mirex_official');
 
   const onlineGroupCount = useMemo(() => {
     if (conversation.type !== 'group') return 0;
