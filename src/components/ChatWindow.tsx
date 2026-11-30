@@ -82,16 +82,15 @@ import type {
   GroupFanAward,
   LiveMatchItem,
   Message,
+  PromCrown,
   UserPublic,
   WeeklyFanRank,
 } from '../types/mirex';
-import {
-  findTeamGroupByTitle,
-  getTeamFanSeedMessages,
-} from '../data/footballData';
+import { findTeamGroupByTitle } from '../data/footballData';
 import { computeGroupWeeklyStats } from '../hooks/useRewardsAndWorld';
 import { decodeStickerToken, encodeStickerToken } from '../lib/stickerCatalog';
 import { Avatar } from './Avatar';
+import { PromPaymentModal } from './PromPaymentModal';
 import { StickerPickerOverlay } from './StickerTrayAndStore';
 
 interface ChatWindowProps {
@@ -185,6 +184,15 @@ interface ChatWindowProps {
     winner: WeeklyFanRank;
   }) => Promise<void>;
   onOpenGoldModal?: () => void;
+  activePromCrowns?: PromCrown[];
+  onClaimPromCrownAfterPayment?: (params: {
+    conversationId: string;
+    conversationTitle: string;
+    chatType: 'direct' | 'group';
+    gender: 'male' | 'female';
+    provider: 'mtn' | 'airtel';
+    paymentRef: string;
+  }) => Promise<PromCrown>;
   onNotify?: (msg: string) => void;
 }
 
@@ -721,6 +729,8 @@ export function ChatWindow({
   groupFanAwards = [],
   onClaimFanAward,
   onOpenGoldModal,
+  activePromCrowns = [],
+  onClaimPromCrownAfterPayment,
   onNotify,
   onOpenMusic,
 }: ChatWindowProps) {
@@ -799,8 +809,7 @@ export function ChatWindow({
   const [inviteNotice, setInviteNotice] = useState<string | null>(null);
   const [swipeState, setSwipeState] = useState<{ msgId: string; dx: number } | null>(null);
   const [highlightedMsgId, setHighlightedMsgId] = useState<string | null>(null);
-  const [hiddenSeedIds, setHiddenSeedIds] = useState<Set<string>>(new Set());
-  const [seedReactions, setSeedReactions] = useState<Record<string, Record<string, string>>>({});
+  const [showPromModal, setShowPromModal] = useState(false);
   const [profileModalPerson, setProfileModalPerson] = useState<{
     uid: string;
     displayName: string;
@@ -1129,6 +1138,7 @@ export function ChatWindow({
     setShowDisappearingModal(false);
     setShowPermissionsModal(false);
     setShowLiveScoresModal(false);
+    setShowPromModal(false);
     setPreviewSticker(null);
     setShowStickerStore(false);
     setIsKeyboardOpen(false);
@@ -1522,29 +1532,28 @@ export function ChatWindow({
     conversation.creatorId === currentUid ||
     conversation.creatorId === 'local_me';
 
-  const effectiveMessages = useMemo(() => {
-    if (!matchedFootballTeam) return messages;
-    const hasOtherSenders = messages.some(
-      (m) => m.senderId !== currentUid && !m.id.startsWith('seed_')
-    );
-    if (hasOtherSenders) return messages;
+  const effectiveMessages = messages;
 
-    const seeded = getTeamFanSeedMessages(matchedFootballTeam, conversation.id)
-      .filter((sm) => !hiddenSeedIds.has(sm.id))
-      .map((sm) => {
-        const extra = seedReactions[sm.id];
-        if (!extra) return sm;
-        return { ...sm, reactions: { ...(sm.reactions || {}), ...extra } };
-      });
-    return [...seeded, ...messages].sort((a, b) => a.createdAt - b.createdAt);
-  }, [
-    conversation.id,
-    currentUid,
-    hiddenSeedIds,
-    matchedFootballTeam,
-    messages,
-    seedReactions,
-  ]);
+  const { promKing, promQueen, promMonarch } = useMemo(() => {
+    const now = Date.now();
+    const list = activePromCrowns.filter(
+      (c) => c.conversationId === conversation.id && c.expiresAt > now
+    );
+    const king = list.find((c) => c.role === 'king') || null;
+    const queen = list.find((c) => c.role === 'queen') || null;
+    return {
+      promKing: king,
+      promQueen: queen,
+      promMonarch: king || queen || null,
+    };
+  }, [activePromCrowns, conversation.id]);
+
+  const promCrownForUid = (uid?: string) => {
+    if (!uid) return null;
+    if (promKing?.winnerUid === uid) return promKing;
+    if (promQueen?.winnerUid === uid) return promQueen;
+    return null;
+  };
 
   const fanProfilesLookup = useMemo(() => {
     const map: Record<string, { displayName: string; photoUrl: string }> = {
@@ -2293,18 +2302,6 @@ export function ChatWindow({
     );
 
   const handleMessageReaction = (msgId: string, emoji: string) => {
-    if (msgId.startsWith('seed_')) {
-      setSeedReactions((prev) => {
-        const current = { ...(prev[msgId] || {}) };
-        if (current[currentUid] === emoji) {
-          delete current[currentUid];
-        } else {
-          current[currentUid] = emoji;
-        }
-        return { ...prev, [msgId]: current };
-      });
-      return;
-    }
     void onToggleReaction(conversation.id, msgId, emoji);
   };
 
@@ -2465,14 +2462,22 @@ export function ChatWindow({
                 <div className="flex items-center gap-1.5 min-w-0">
                   <h2
                     className={`font-semibold text-[16px] truncate leading-tight ${
-                      conversation.type === 'direct' && peerUid && goldMapByUid[peerUid]
+                      (conversation.type === 'direct' && peerUid && (goldMapByUid[peerUid] || promCrownForUid(peerUid)))
                         ? 'text-amber-600 dark:text-amber-400'
                         : 'text-[#111B21] dark:text-[#E9EDEF]'
                     }`}
                   >
                     {conversation.title}
                   </h2>
-                  {conversation.type === 'direct' && peerUid && goldMapByUid[peerUid] && (
+                  {conversation.type === 'direct' && peerUid && promCrownForUid(peerUid) && (
+                    <span
+                      title={`Prom ${promCrownForUid(peerUid)?.role === 'queen' ? 'Queen' : 'King'} of the Week`}
+                      className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[#451A03] text-[10px] font-black shadow-[0_0_10px_rgba(245,158,11,0.75)] shrink-0"
+                    >
+                      👑
+                    </span>
+                  )}
+                  {conversation.type === 'direct' && peerUid && goldMapByUid[peerUid] && !promCrownForUid(peerUid) && (
                     <Crown className="w-4 h-4 text-amber-500 shrink-0" />
                   )}
                   {isOfficialSystemChat && (
@@ -2941,19 +2946,111 @@ export function ChatWindow({
           </div>
         )}
 
-        {/* Pinned Fan of the Week Crown Banner for Groups */}
+        {/* Prom King / Queen of the Week Banner (Group: 2 winners King & Queen; 1-1 Direct: 1 winner) */}
+        {!isOfficialSystemChat && (conversation.type === 'group' || conversation.type === 'direct') && (() => {
+          const msLeft = (exp: number) => Math.max(1, Math.ceil((exp - Date.now()) / (24 * 60 * 60 * 1000)));
+          const canPaySlot =
+            conversation.type === 'group' ? !promKing || !promQueen : !promMonarch;
+          const hasAnyWinner =
+            conversation.type === 'group' ? Boolean(promKing || promQueen) : Boolean(promMonarch);
+
+          return (
+            <div className="px-3 py-2 bg-gradient-to-r from-amber-50 via-[#FFFBEB] to-yellow-50 dark:from-[#231D0E] dark:via-[#1E1A10] dark:to-[#241B0B] border-b border-amber-400/35 shrink-0">
+              {!hasAnyWinner ? (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="w-7 h-7 rounded-full bg-gradient-to-br from-amber-300 via-yellow-400 to-amber-500 text-sm flex items-center justify-center shadow-[0_0_12px_rgba(245,158,11,0.7)] shrink-0">
+                      👑
+                    </span>
+                    <p className="text-[11.5px] font-bold text-amber-950 dark:text-amber-200 leading-tight">
+                      No Prom King/Queen yet - Be the first to pay 5000/= and wear the crown 👑
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowPromModal(true)}
+                    className="px-3 py-1.5 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[#451A03] text-[11px] font-black shadow-[0_0_12px_rgba(245,158,11,0.65)] hover:brightness-105 shrink-0 cursor-pointer"
+                  >
+                    PAY 5000/=
+                  </button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    {conversation.type === 'group' ? (
+                      <>
+                        {promKing && (
+                          <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-gradient-to-r from-amber-300/35 to-yellow-400/30 border border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.35)]">
+                            <Avatar name={promKing.winnerName} photoUrl={promKing.winnerPhotoUrl} size="xs" />
+                            <span className="text-xs">👑</span>
+                            <div className="leading-none">
+                              <p className="text-[11px] font-black text-amber-950 dark:text-amber-200 truncate max-w-[110px]">
+                                {promKing.winnerName}
+                              </p>
+                              <p className="text-[9.5px] font-bold text-amber-800 dark:text-amber-300">
+                                Prom King of the Week · {msLeft(promKing.expiresAt)}d left
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                        {promQueen && (
+                          <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-gradient-to-r from-amber-300/35 to-yellow-400/30 border border-amber-400/60 shadow-[0_0_10px_rgba(245,158,11,0.35)]">
+                            <Avatar name={promQueen.winnerName} photoUrl={promQueen.winnerPhotoUrl} size="xs" />
+                            <span className="text-xs">👑</span>
+                            <div className="leading-none">
+                              <p className="text-[11px] font-black text-amber-950 dark:text-amber-200 truncate max-w-[110px]">
+                                {promQueen.winnerName}
+                              </p>
+                              <p className="text-[9.5px] font-bold text-amber-800 dark:text-amber-300">
+                                Prom Queen of the Week · {msLeft(promQueen.expiresAt)}d left
+                              </p>
+                            </div>
+                          </div>
+                        )}
+                      </>
+                    ) : promMonarch ? (
+                      <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-300/35 to-yellow-400/30 border border-amber-400/60 shadow-[0_0_12px_rgba(245,158,11,0.4)]">
+                        <Avatar name={promMonarch.winnerName} photoUrl={promMonarch.winnerPhotoUrl} size="xs" />
+                        <span className="text-sm">👑</span>
+                        <div className="leading-none">
+                          <p className="text-[11.5px] font-black text-amber-950 dark:text-amber-200">
+                            {promMonarch.winnerName}
+                          </p>
+                          <p className="text-[9.5px] font-bold text-amber-800 dark:text-amber-300">
+                            {promMonarch.role === 'queen' ? 'Prom Queen of the Week' : 'Prom King of the Week'} · {msLeft(promMonarch.expiresAt)}d left
+                          </p>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                  {canPaySlot && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPromModal(true)}
+                      className="px-2.5 py-1 rounded-full bg-gradient-to-r from-amber-400 via-yellow-400 to-amber-500 text-[#451A03] text-[10.5px] font-black shadow-[0_0_10px_rgba(245,158,11,0.6)] hover:brightness-105 shrink-0 cursor-pointer"
+                    >
+                      {!promKing ? 'PAY 5000/= (King 👑)' : 'PAY 5000/= (Queen 👑)'}
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Pinned Fan of the Week Leaderboard Banner for Groups */}
         {conversation.type === 'group' && (activeFanAward || currentWeekFanStats?.leader) && (
           <button
             type="button"
             onClick={() => setShowInfo(true)}
-            className="w-full px-3.5 py-2 bg-[#F6F8FA] dark:bg-[#182229] border-b border-black/8 dark:border-white/10 flex items-center justify-between gap-2 text-left hover:bg-[#EFEFEF] dark:hover:bg-[#202C33] transition-colors shrink-0 cursor-pointer"
+            className="w-full px-3.5 py-1.5 bg-[#F6F8FA] dark:bg-[#182229] border-b border-black/8 dark:border-white/10 flex items-center justify-between gap-2 text-left hover:bg-[#EFEFEF] dark:hover:bg-[#202C33] transition-colors shrink-0 cursor-pointer"
           >
             <div className="flex items-center gap-2 min-w-0">
               <Crown className="w-4 h-4 text-amber-500 shrink-0" />
               <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
                 {activeFanAward
                   ? `👑 FAN OF THE WEEK: ${activeFanAward.winnerName} (+500 UGX)`
-                  : `🏆 This Week: ${currentWeekFanStats?.leader?.displayName} (${currentWeekFanStats?.leader?.messageCount} msgs)`}
+                  : `🏆 Most Active: ${currentWeekFanStats?.leader?.displayName} (${currentWeekFanStats?.leader?.messageCount} msgs)`}
               </p>
             </div>
             <span className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] shrink-0">
@@ -3521,14 +3618,21 @@ export function ChatWindow({
                         </p>
                       )}
 
-                      {isMe && isGuest && !isDeleted && !isStickerMsg && (
+                      {isMe && !isDeleted && !isStickerMsg && (isGuest || promCrownForUid(currentUid)) && (
                         <div className="flex items-center gap-1.5 mb-0.5 pr-5">
                           <span className="text-[11px] font-bold text-[#008069] dark:text-[#25D366] truncate">
                             {userDisplayName || msg.senderName}
                           </span>
-                          <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/25 text-[9px] font-bold uppercase tracking-wide shrink-0">
-                            Guest
-                          </span>
+                          {promCrownForUid(currentUid) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[#451A03] text-[9px] font-black shadow-[0_0_8px_rgba(245,158,11,0.75)] shrink-0">
+                              👑 {promCrownForUid(currentUid)?.role === 'queen' ? 'Prom Queen' : 'Prom King'}
+                            </span>
+                          )}
+                          {isGuest && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-500/25 text-[9px] font-bold uppercase tracking-wide shrink-0">
+                              Guest
+                            </span>
+                          )}
                         </div>
                       )}
 
@@ -3547,13 +3651,18 @@ export function ChatWindow({
                             );
                           }}
                           className={`inline-flex items-center gap-1.5 text-left text-xs font-bold mb-0.5 pr-5 hover:underline cursor-pointer ${
-                            goldMapByUid[msg.senderId]
+                            goldMapByUid[msg.senderId] || promCrownForUid(msg.senderId)
                               ? 'text-amber-600 dark:text-amber-400'
                               : getSenderColorStyle(msg.senderId, msg.senderName).textClass
                           }`}
                         >
                           <span>{msg.senderName}</span>
-                          {goldMapByUid[msg.senderId] && (
+                          {promCrownForUid(msg.senderId) && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-gradient-to-r from-amber-300 via-yellow-400 to-amber-500 text-[#451A03] text-[9px] font-black shadow-[0_0_8px_rgba(245,158,11,0.75)] shrink-0">
+                              👑 {promCrownForUid(msg.senderId)?.role === 'queen' ? 'Prom Queen' : 'Prom King'}
+                            </span>
+                          )}
+                          {goldMapByUid[msg.senderId] && !promCrownForUid(msg.senderId) && (
                             <Crown className="w-3.5 h-3.5 text-amber-500 shrink-0" />
                           )}
                           {msg.senderId.startsWith('guest_') && (
@@ -5765,20 +5874,11 @@ export function ChatWindow({
                     const targetIds = deleteConfirm.msgs.map((m) => m.id);
                     setDeleteConfirm(null);
                     setSelectedMsgIds(new Set());
-                    const seedIds = targetIds.filter((id) => id.startsWith('seed_'));
-                    const realIds = targetIds.filter((id) => !id.startsWith('seed_'));
-                    if (seedIds.length > 0) {
-                      setHiddenSeedIds((prev) => {
-                        const next = new Set(prev);
-                        seedIds.forEach((id) => next.add(id));
-                        return next;
-                      });
-                    }
-                    if (realIds.length > 0) {
+                    if (targetIds.length > 0) {
                       if (onDeleteMultipleMessages) {
-                        await onDeleteMultipleMessages(conversation.id, realIds, 'me');
+                        await onDeleteMultipleMessages(conversation.id, targetIds, 'me');
                       } else {
-                        for (const id of realIds) {
+                        for (const id of targetIds) {
                           await onDeleteForMe(conversation.id, id);
                         }
                       }
@@ -6994,6 +7094,23 @@ export function ChatWindow({
             )}
           </div>
         </div>
+      )}
+      {onClaimPromCrownAfterPayment && (
+        <PromPaymentModal
+          open={showPromModal}
+          onClose={() => setShowPromModal(false)}
+          conversationId={conversation.id}
+          conversationTitle={conversation.title}
+          chatType={conversation.type === 'group' ? 'group' : 'direct'}
+          currentUid={currentUid}
+          userDisplayName={userDisplayName || 'Mirex User'}
+          isCloudMode={isCloudMode}
+          activeKing={promKing}
+          activeQueen={promQueen}
+          activeMonarch={promMonarch}
+          onClaimCrownAfterPayment={onClaimPromCrownAfterPayment}
+          onRequireSignIn={onSignIn}
+        />
       )}
     </div>
   );

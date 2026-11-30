@@ -107,7 +107,7 @@ service cloud.firestore {
         && data.description is string && data.description.size() <= 300
         && data.photoUrl is string && data.photoUrl.size() <= 300000
         && isValidId(data.creatorId)
-        && isValidBoundedUidList(data.participantIds, 1, 50)
+        && isValidBoundedUidList(data.participantIds, 1, 200)
         && isValidBoundedUidList(data.adminIds, 1, 20)
         && data.lastMessageText is string && data.lastMessageText.size() <= 500
         && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
@@ -446,6 +446,49 @@ service cloud.firestore {
         && data.lastSeen is timestamp;
     }
 
+    function isValidDiscoverableGroup(data, groupId) {
+      return data.keys().hasAll(['id', 'conversationId', 'title', 'description', 'photoUrl', 'category', 'groupKind', 'creatorId', 'memberIds', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'conversationId', 'title', 'description', 'photoUrl', 'category', 'groupKind', 'teamId', 'creatorId', 'creatorName', 'memberIds', 'createdAt', 'updatedAt'])
+        && data.id == groupId
+        && data.conversationId == groupId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.description is string && data.description.size() <= 300
+        && data.photoUrl is string && data.photoUrl.size() <= 300000
+        && data.category in ['official', 'community']
+        && data.groupKind in ['football', 'empire', 'community']
+        && (!('teamId' in data) || (data.teamId is string && data.teamId.size() <= 128))
+        && isValidId(data.creatorId)
+        && (!('creatorName' in data) || (data.creatorName is string && data.creatorName.size() <= 80))
+        && isValidBoundedUidList(data.memberIds, 0, 200)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPromCrown(data, crownId) {
+      return data.keys().hasAll(['id', 'conversationId', 'conversationTitle', 'chatType', 'role', 'gender', 'winnerUid', 'winnerName', 'winnerPhotoUrl', 'amountUgx', 'provider', 'paymentRef', 'paidAt', 'expiresAt'])
+        && data.keys().hasOnly(['id', 'conversationId', 'conversationTitle', 'chatType', 'role', 'gender', 'winnerUid', 'winnerName', 'winnerPhotoUrl', 'amountUgx', 'provider', 'paymentRef', 'paidAt', 'expiresAt'])
+        && data.id == crownId
+        && isValidId(data.id)
+        && isValidId(data.conversationId)
+        && data.conversationTitle is string && data.conversationTitle.size() >= 1 && data.conversationTitle.size() <= 100
+        && data.chatType in ['direct', 'group']
+        && data.role in ['king', 'queen']
+        && data.gender in ['male', 'female']
+        && data.winnerUid == request.auth.uid
+        && data.winnerName is string && data.winnerName.size() >= 1 && data.winnerName.size() <= 80
+        && data.winnerPhotoUrl is string && data.winnerPhotoUrl.size() <= 300000
+        && data.amountUgx == 5000
+        && data.provider in ['mtn', 'airtel']
+        && data.paymentRef is string && data.paymentRef.size() >= 4 && data.paymentRef.size() <= 128
+        && data.paidAt is timestamp
+        && data.expiresAt is timestamp;
+    }
+
+    function isValidPromHistory(data, entryId) {
+      return isValidPromCrown(data, entryId);
+    }
+
     // Users (Public directory profile)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
@@ -510,11 +553,14 @@ service cloud.firestore {
 
     // Conversations (1-on-1 & Groups)
     match /conversations/{conversationId} {
-      allow get: if isSignedIn() && isValidId(conversationId) && request.auth.uid in existing().participantIds;
+      allow get: if isSignedIn() && isValidId(conversationId) && (
+        request.auth.uid in existing().participantIds ||
+        exists(/databases/$(database)/documents/discoverable_groups/$(conversationId))
+      );
       allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
       allow create: if isVerified() && isValidId(conversationId)
         && isValidConversation(incoming(), conversationId)
-        && incoming().creatorId == request.auth.uid
+        && (incoming().creatorId == request.auth.uid || existsAfter(/databases/$(database)/documents/discoverable_groups/$(conversationId)))
         && request.auth.uid in incoming().participantIds
         && request.auth.uid in incoming().adminIds
         && incoming().createdAt == request.time
@@ -522,14 +568,14 @@ service cloud.firestore {
         && incoming().lastMessageAt == request.time;
       allow update: if isVerified() && isValidId(conversationId)
         && isValidConversation(incoming(), conversationId)
-        && request.auth.uid in existing().participantIds
         && incoming().creatorId == existing().creatorId
         && incoming().type == existing().type
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
           // Action 1: Any participant updating lastMessage metadata
-          (incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])
+          (request.auth.uid in existing().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderId', 'lastMessageAt', 'updatedAt'])
             && incoming().lastMessageSenderId == request.auth.uid
             && incoming().lastMessageAt == request.time) ||
           // Action 2: Group admin updating group info or membership
@@ -537,9 +583,17 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'photoUrl', 'participantIds', 'adminIds', 'updatedAt'])) ||
           // Action 3: Participant leaving a group
           (existing().type == 'group'
+            && request.auth.uid in existing().participantIds
             && !(request.auth.uid in incoming().participantIds)
             && incoming().participantIds.size() == existing().participantIds.size() - 1
-            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'adminIds', 'updatedAt']))
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'adminIds', 'updatedAt'])) ||
+          // Action 4: Signed-in user self-joining a public discoverable group
+          (existing().type == 'group'
+            && exists(/databases/$(database)/documents/discoverable_groups/$(conversationId))
+            && !(request.auth.uid in existing().participantIds)
+            && request.auth.uid in incoming().participantIds
+            && incoming().participantIds.size() == existing().participantIds.size() + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['participantIds', 'updatedAt']))
         );
       allow delete: if false;
 
@@ -993,6 +1047,54 @@ service cloud.firestore {
         && isValidLiveUser(incoming(), userId)
         && incoming().lastSeen == request.time;
       allow delete: if isVerified() && isOwner(userId) && isValidId(userId);
+    }
+
+    // Discoverable Official & Community Groups
+    match /discoverable_groups/{groupId} {
+      allow get: if isSignedIn() && isValidId(groupId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(groupId)
+        && isValidDiscoverableGroup(incoming(), groupId)
+        && (incoming().creatorId == request.auth.uid || incoming().category == 'official')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(groupId)
+        && isValidDiscoverableGroup(incoming(), groupId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (!(request.auth.uid in existing().memberIds)
+            && request.auth.uid in incoming().memberIds
+            && incoming().memberIds.size() == existing().memberIds.size() + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['memberIds', 'updatedAt'])) ||
+          (existing().creatorId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'photoUrl', 'memberIds', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    // Prom King / Queen Crowns (First to pay 5000 UGX wins for 7 days)
+    match /prom_crowns/{crownId} {
+      allow get: if isSignedIn() && isValidId(crownId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(crownId)
+        && isValidPromCrown(incoming(), crownId)
+        && incoming().paidAt == request.time;
+      allow update: if isVerified() && isValidId(crownId)
+        && isValidPromCrown(incoming(), crownId)
+        && existing().expiresAt < request.time
+        && incoming().paidAt == request.time;
+      allow delete: if false;
+    }
+
+    // Prom King / Queen History Ledger
+    match /prom_history/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(entryId)
+        && isValidPromHistory(incoming(), entryId)
+        && incoming().paidAt == request.time;
+      allow update, delete: if false;
     }
   }
 }

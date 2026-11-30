@@ -38,7 +38,7 @@ export function Avatar({
       <TeamLogoAvatar
         team={matchedTeam}
         size={size}
-        showOnlineDot={isOnline || matchedTeam.onlineFans > 0}
+        showOnlineDot={isOnline}
       />
     );
   }

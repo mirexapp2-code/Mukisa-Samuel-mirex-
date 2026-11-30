@@ -433,3 +433,54 @@ export interface DailyQuizQuestion {
   unlockLabel: string;
   nextUnlockMs: number;
 }
+
+export interface DiscoverableGroup {
+  id: string;
+  conversationId: string;
+  title: string;
+  description: string;
+  photoUrl: string;
+  category: 'official' | 'community';
+  groupKind: 'football' | 'empire' | 'community';
+  teamId?: string;
+  creatorId: string;
+  creatorName?: string;
+  memberIds: string[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface PromCrown {
+  id: string;
+  conversationId: string;
+  conversationTitle: string;
+  chatType: 'direct' | 'group';
+  role: 'king' | 'queen';
+  gender: 'male' | 'female';
+  winnerUid: string;
+  winnerName: string;
+  winnerPhotoUrl: string;
+  amountUgx: number;
+  provider: 'mtn' | 'airtel';
+  paymentRef: string;
+  paidAt: number;
+  expiresAt: number;
+}
+
+export interface PromHistoryEntry {
+  id: string;
+  conversationId: string;
+  conversationTitle: string;
+  chatType: 'direct' | 'group';
+  role: 'king' | 'queen';
+  gender: 'male' | 'female';
+  winnerUid: string;
+  winnerName: string;
+  winnerPhotoUrl: string;
+  amountUgx: number;
+  provider: 'mtn' | 'airtel';
+  paymentRef: string;
+  paidAt: number;
+  expiresAt: number;
+}
+

@@ -37,6 +37,7 @@ import {
 import type {
   Contact,
   Conversation,
+  DiscoverableGroup,
   LiveMatchItem,
   LiveNewsItem,
   LiveStandingItem,
@@ -112,6 +113,9 @@ interface FootballHubViewProps {
     displayName: string;
     photoUrl?: string;
   }) => Promise<void>;
+  officialGroups?: DiscoverableGroup[];
+  communityGroups?: DiscoverableGroup[];
+  onJoinDiscoverableGroup?: (group: DiscoverableGroup) => Promise<void>;
   onNotify?: (msg: string) => void;
 }
 
@@ -391,7 +395,9 @@ function resolveTeamGroupByName(teamName: string): TeamChatGroup {
     name: teamName,
     shortName: cleanShort,
     league: 'World Football',
+    kind: 'football',
     label: `${cleanShort} Fans`,
+    description: `Official ${teamName} supporter group`,
     colorBg: 'bg-emerald-700',
     badgeBg: 'bg-emerald-700',
     crestPrimary: '#008069',
@@ -399,9 +405,6 @@ function resolveTeamGroupByName(teamName: string): TeamChatGroup {
     crestAccent: '#25D366',
     stadium: 'Home Stadium',
     squadPlayers: ['First Team Captain', 'Top Striker', 'Playmaker'],
-    onlineFans: 640,
-    lastMessage: `Welcome to the official ${teamName} supporter group!`,
-    lastMessageTime: 'Just now',
   };
 }
 
@@ -440,6 +443,9 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
   footballApiError = '',
   standingsApiError = '',
   onStartPrivateChat,
+  officialGroups = [],
+  communityGroups = [],
+  onJoinDiscoverableGroup,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<HubTab>('news');
@@ -454,11 +460,11 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
   const [tickerIndex, setTickerIndex] = useState(0);
   const [minuteTickOffset, setMinuteTickOffset] = useState(0);
 
-  // Fan polls
+  // Fan polls (real counts starting from 0)
   const [pollVoted, setPollVoted] = useState<string | null>(null);
-  const [pollVotes, setPollVotes] = useState({ arsenal: 64, city: 36 });
+  const [pollVotes, setPollVotes] = useState({ arsenal: 0, city: 0 });
   const [goatVoted, setGoatVoted] = useState<string | null>(null);
-  const [goatVotes, setGoatVotes] = useState({ messi: 39, pele: 26, maradona: 18, ronaldo: 17 });
+  const [goatVotes, setGoatVotes] = useState({ messi: 0, pele: 0, maradona: 0, ronaldo: 0 });
 
   // Universal Worldwide Football Search
   const [searchQuery, setSearchQuery] = useState('');
@@ -933,6 +939,13 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
   const handleJoinTeam = async (group: TeamChatGroup) => {
     setJoiningGroup(group.id);
     try {
+      const matchedDisc = officialGroups.find(
+        (dg) => dg.teamId === group.id || dg.title === group.name
+      );
+      if (matchedDisc && onJoinDiscoverableGroup) {
+        await onJoinDiscoverableGroup(matchedDisc);
+        return;
+      }
       const existing = conversations.find((c) => c.type === 'group' && c.title === group.name);
       if (existing) {
         onOpenChat(existing.id);
@@ -1898,7 +1911,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                               <div className="min-w-0">
                                 <p className="text-xs font-bold truncate">{team.name}</p>
                                 <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
-                                  {team.label} · {team.onlineFans.toLocaleString()} fans online
+                                  {team.label} · {(officialGroups.find((dg) => dg.teamId === team.id)?.memberIds.length || 0)} members
                                 </p>
                               </div>
                             </button>
@@ -1931,7 +1944,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
               { id: 'tables' as HubTab, label: 'Tables & Stats', icon: Trophy },
               {
                 id: 'chatlist' as HubTab,
-                label: `Fan Chat Groups (${TEAM_CHAT_GROUPS.length})`,
+                label: `Groups (${TEAM_CHAT_GROUPS.length + communityGroups.length})`,
                 icon: Users,
               },
             ].map((tab) => {
@@ -2289,7 +2302,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         </h3>
                       </div>
                       <span className="text-xs text-[#667781] dark:text-[#8696A0] font-tabular">
-                        {(2480 + (pollVoted ? 1 : 0)).toLocaleString()} votes
+                        {pollVotes.arsenal + pollVotes.city} votes
                       </span>
                     </div>
 
@@ -2304,7 +2317,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         }`}
                       >
                         <span>Arsenal Win</span>
-                        <span className="font-tabular">{pollVotes.arsenal}%</span>
+                        <span className="font-tabular">{pollVotes.arsenal}</span>
                       </button>
                       <button
                         type="button"
@@ -2316,7 +2329,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                         }`}
                       >
                         <span>Man City Win</span>
-                        <span className="font-tabular">{pollVotes.city}%</span>
+                        <span className="font-tabular">{pollVotes.city}</span>
                       </button>
                     </div>
 
@@ -2337,7 +2350,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                             }`}
                           >
                             <span>{legendKey === 'pele' ? 'Pelé' : legendKey}</span>
-                            <span className="font-tabular">{goatVotes[legendKey]}%</span>
+                            <span className="font-tabular">{goatVotes[legendKey]}</span>
                           </button>
                         ))}
                       </div>
@@ -2539,38 +2552,46 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                    {TEAM_CHAT_GROUPS.slice(0, 9).map((group) => (
-                      <div
-                        key={group.id}
-                        className="rounded-xl border border-black/8 dark:border-white/10 hover:border-[#00A884] p-3 flex flex-col items-center text-center gap-2 bg-[#F8FAFC] dark:bg-[#172329] transition-colors"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => setSelectedTeam(group)}
-                          className="flex flex-col items-center gap-1.5 cursor-pointer group w-full"
+                    {TEAM_CHAT_GROUPS.slice(0, 9).map((group) => {
+                      const discGroup = officialGroups.find((dg) => dg.teamId === group.id);
+                      const realCount = discGroup?.memberIds.length || 0;
+                      const isJoined = Boolean(
+                        discGroup?.memberIds.includes(currentUid) ||
+                          conversations.some((c) => c.type === 'group' && c.title === group.name)
+                      );
+                      return (
+                        <div
+                          key={group.id}
+                          className="rounded-xl border border-black/8 dark:border-white/10 hover:border-[#00A884] p-3 flex flex-col items-center text-center gap-2 bg-[#F8FAFC] dark:bg-[#172329] transition-colors"
                         >
-                          <TeamCrestBadge team={group} size="sm" />
-                          <p className="text-xs font-bold text-[#111B21] dark:text-white truncate w-full group-hover:text-[#008069]">
-                            {group.shortName}
-                          </p>
-                          <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate w-full">
-                            {group.label}
-                          </p>
-                        </button>
-                        <div className="w-full flex items-center justify-between gap-1 pt-1 border-t border-black/6 dark:border-white/8">
-                          <span className="text-[10px] font-semibold text-[#008069] dark:text-[#25D366] font-tabular">
-                            {group.onlineFans.toLocaleString()} online
-                          </span>
                           <button
                             type="button"
-                            onClick={() => void handleJoinTeam(group)}
-                            className="px-2.5 py-1 rounded-md bg-[#008069] hover:bg-[#006B57] text-white text-[11px] font-bold cursor-pointer"
+                            onClick={() => setSelectedTeam(group)}
+                            className="flex flex-col items-center gap-1.5 cursor-pointer group w-full"
                           >
-                            Join
+                            <TeamCrestBadge team={group} size="sm" />
+                            <p className="text-xs font-bold text-[#111B21] dark:text-white truncate w-full group-hover:text-[#008069]">
+                              {group.shortName}
+                            </p>
+                            <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate w-full">
+                              {group.label}
+                            </p>
                           </button>
+                          <div className="w-full flex items-center justify-between gap-1 pt-1 border-t border-black/6 dark:border-white/8">
+                            <span className="text-[10px] font-semibold text-[#008069] dark:text-[#25D366] font-tabular">
+                              {realCount} {realCount === 1 ? 'member' : 'members'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => void handleJoinTeam(group)}
+                              className="px-2.5 py-1 rounded-md bg-[#008069] hover:bg-[#006B57] text-white text-[11px] font-bold cursor-pointer"
+                            >
+                              {isJoined ? 'Open' : 'Join'}
+                            </button>
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -3227,15 +3248,21 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   </div>
                 ) : (
                   filteredTeams.map((group) => {
+                    const discGroup = officialGroups.find((dg) => dg.teamId === group.id);
                     const matchedConv = conversations.find(
-                      (c) => c.type === 'group' && c.title === group.name
+                      (c) =>
+                        c.type === 'group' &&
+                        (c.id === discGroup?.conversationId || c.title === group.name)
                     );
-                    const isOnline = group.onlineFans > 0;
+                    const realMemberCount = discGroup?.memberIds.length || 0;
+                    const isJoined = Boolean(
+                      discGroup?.memberIds.includes(currentUid) || matchedConv
+                    );
                     const displayMessage =
-                      matchedConv?.lastMessageText || group.lastMessage;
+                      matchedConv?.lastMessageText || group.description;
                     const displayTime = matchedConv
                       ? formatChatTime(matchedConv.lastMessageAt)
-                      : group.lastMessageTime;
+                      : '';
                     const unreadCount = matchedConv?.unreadCount || 0;
 
                     return (
@@ -3253,7 +3280,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                           <TeamLogoAvatar
                             team={group}
                             size="lg"
-                            showOnlineDot={isOnline}
+                            showOnlineDot={realMemberCount > 0}
                             className="group-hover:scale-[1.04] transition-transform"
                           />
 
@@ -3262,15 +3289,17 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                               <h3 className="text-[16px] font-bold text-[#111B21] dark:text-white truncate group-hover:text-[#008069] dark:group-hover:text-[#25D366]">
                                 {group.name}
                               </h3>
-                              <span
-                                className={`text-[12px] font-tabular shrink-0 ${
-                                  unreadCount > 0
-                                    ? 'text-[#1DAA61] dark:text-[#25D366] font-bold'
-                                    : 'text-[#667781] dark:text-[#8696A0]'
-                                }`}
-                              >
-                                {displayTime}
-                              </span>
+                              {displayTime && (
+                                <span
+                                  className={`text-[12px] font-tabular shrink-0 ${
+                                    unreadCount > 0
+                                      ? 'text-[#1DAA61] dark:text-[#25D366] font-bold'
+                                      : 'text-[#667781] dark:text-[#8696A0]'
+                                  }`}
+                                >
+                                  {displayTime}
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
@@ -3278,7 +3307,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                                 {group.label}
                               </span>
                               <span className="text-[11px] text-[#667781] dark:text-[#8696A0] shrink-0 font-tabular">
-                                · {group.onlineFans.toLocaleString()} online
+                                · {realMemberCount} {realMemberCount === 1 ? 'member' : 'members'}
                               </span>
                             </div>
 
@@ -3288,11 +3317,9 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                                   ? `Opening ${group.name} chat...`
                                   : displayMessage}
                               </p>
-                              {unreadCount > 0 && (
-                                <span className="min-w-[20px] h-5 px-1.5 rounded-full bg-[#25D366] text-[#053322] text-[11px] font-bold flex items-center justify-center tabular-nums shrink-0">
-                                  {unreadCount > 99 ? '99+' : unreadCount}
-                                </span>
-                              )}
+                              <span className="px-2.5 py-0.5 rounded-full bg-[#D8FDD2] dark:bg-[#005C4B] text-[#053322] dark:text-[#D9FDD3] text-[11px] font-bold shrink-0">
+                                {isJoined ? 'Joined - Open Chat' : 'JOIN'}
+                              </span>
                             </div>
                           </div>
                         </button>
@@ -3342,6 +3369,47 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                   })
                 )}
               </div>
+
+              {communityGroups.length > 0 && (
+                <div className="space-y-2 pt-2">
+                  <h3 className="text-sm font-bold text-[#111B21] dark:text-white px-1">
+                    Community Groups ({communityGroups.length})
+                  </h3>
+                  <div className="bg-white dark:bg-[#111B21] rounded-2xl border border-black/8 dark:border-white/10 overflow-hidden divide-y divide-black/[0.05] dark:divide-white/[0.06]">
+                    {communityGroups.map((cg) => {
+                      const isJoined =
+                        cg.memberIds.includes(currentUid) ||
+                        conversations.some((c) => c.id === cg.conversationId);
+                      const count = cg.memberIds.length;
+                      return (
+                        <div
+                          key={cg.id}
+                          className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-[#F3FAF6] dark:hover:bg-[#182229]"
+                        >
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <Avatar name={cg.title} photoUrl={cg.photoUrl} isGroup size="md" />
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-[#111B21] dark:text-white truncate">
+                                {cg.title}
+                              </p>
+                              <p className="text-xs text-[#667781] dark:text-[#8696A0] truncate">
+                                {cg.description || 'Community group'} · {count} {count === 1 ? 'member' : 'members'}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => void onJoinDiscoverableGroup?.(cg)}
+                            className="px-3 py-1.5 rounded-full bg-[#D8FDD2] dark:bg-[#005C4B] text-[#053322] dark:text-[#D9FDD3] text-xs font-bold cursor-pointer shrink-0"
+                          >
+                            {isJoined ? 'Joined - Open Chat' : 'JOIN'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -3725,7 +3793,7 @@ export const FootballHubView: React.FC<FootballHubViewProps> = ({
                       {selectedTeam.name}
                     </h2>
                     <p className="text-xs text-white/90 truncate">
-                      {selectedTeam.stadium} · {selectedTeam.onlineFans.toLocaleString()} fans online
+                      {selectedTeam.stadium} · {(officialGroups.find((dg) => dg.teamId === selectedTeam.id)?.memberIds.length || 0)} members
                     </p>
                   </div>
                 </div>

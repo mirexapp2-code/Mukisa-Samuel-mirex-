@@ -154,7 +154,7 @@ export function CallsView({
         name: call.title,
         phone: '',
         email: '',
-        linkedUid: `demo_${call.id}`,
+        linkedUid: `offline_${call.id}`,
         photoUrl: '',
         source: 'manual',
         createdAt: Date.now(),
@@ -559,7 +559,7 @@ export function CallsView({
               {(() => {
                 const isOnMirex = (c: Contact) =>
                   isCloudMode
-                    ? Boolean(c.linkedUid && !c.linkedUid.startsWith('demo_'))
+                    ? Boolean(c.linkedUid && !c.linkedUid.startsWith('offline_'))
                     : Boolean(c.linkedUid);
                 const mirexList = contacts
                   .filter(isOnMirex)

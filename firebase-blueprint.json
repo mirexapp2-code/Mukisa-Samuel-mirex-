@@ -444,6 +444,49 @@
         "lastSeen": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName", "isOnline", "lastSeen"]
+    },
+    "DiscoverableGroup": {
+      "title": "DiscoverableGroup",
+      "description": "Publicly listed Official Football/Empire and Community groups.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "photoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "category": { "type": "string", "enum": ["official", "community"] },
+        "groupKind": { "type": "string", "enum": ["football", "empire", "community"] },
+        "teamId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "memberIds": { "type": "array", "items": { "type": "string" } },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "title", "description", "photoUrl", "category", "groupKind", "creatorId", "memberIds", "createdAt", "updatedAt"]
+    },
+    "PromCrown": {
+      "title": "PromCrown",
+      "description": "Active 7-day Prom King or Prom Queen crown claimed by first 5000 UGX payment.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "conversationTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "chatType": { "type": "string", "enum": ["direct", "group"] },
+        "role": { "type": "string", "enum": ["king", "queen"] },
+        "gender": { "type": "string", "enum": ["male", "female"] },
+        "winnerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "winnerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "winnerPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "amountUgx": { "type": "number" },
+        "provider": { "type": "string", "enum": ["mtn", "airtel"] },
+        "paymentRef": { "type": "string", "minLength": 4, "maxLength": 128 },
+        "paidAt": { "type": "string", "format": "date-time" },
+        "expiresAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "conversationId", "conversationTitle", "chatType", "role", "gender", "winnerUid", "winnerName", "winnerPhotoUrl", "amountUgx", "provider", "paymentRef", "paidAt", "expiresAt"]
     }
   },
   "firestore": {
@@ -546,6 +589,18 @@
     "/live_users/{userId}": {
       "schema": { "$ref": "#/entities/LiveUserPresence" },
       "description": "Online user presence entries for the Live Chat tab."
+    },
+    "/discoverable_groups/{groupId}": {
+      "schema": { "$ref": "#/entities/DiscoverableGroup" },
+      "description": "Publicly joinable Official & Community groups."
+    },
+    "/prom_crowns/{crownId}": {
+      "schema": { "$ref": "#/entities/PromCrown" },
+      "description": "Active 7-day Prom King / Prom Queen crowns."
+    },
+    "/prom_history/{entryId}": {
+      "schema": { "$ref": "#/entities/PromCrown" },
+      "description": "Permanent Prom King / Prom Queen history."
     }
   }
 }

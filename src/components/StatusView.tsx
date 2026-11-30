@@ -19,7 +19,9 @@ import {
   Search,
   Send,
   Settings,
+  ShieldCheck,
   Trash2,
+  Users,
   X,
 } from 'lucide-react';
 import {
@@ -31,6 +33,8 @@ import type {
   Channel,
   ChannelPost,
   Contact,
+  Conversation,
+  DiscoverableGroup,
   PhotoItem,
   StatusUpdate,
   UserPublic,
@@ -47,6 +51,15 @@ interface StatusViewProps {
   userPublic: UserPublic;
   contacts: Contact[];
   photos?: PhotoItem[];
+  officialGroups?: DiscoverableGroup[];
+  communityGroups?: DiscoverableGroup[];
+  conversations?: Conversation[];
+  onJoinDiscoverableGroup?: (group: DiscoverableGroup) => Promise<void>;
+  onCreateCommunityGroup?: (input: {
+    title: string;
+    description: string;
+    photoUrl: string;
+  }) => Promise<void>;
   onCreateStatus: (input: {
     type: 'image' | 'text';
     mediaUrl?: string;
@@ -88,6 +101,11 @@ export function StatusView({
   userPublic,
   contacts,
   photos = [],
+  officialGroups = [],
+  communityGroups = [],
+  conversations = [],
+  onJoinDiscoverableGroup,
+  onCreateCommunityGroup,
   onCreateStatus,
   onDeleteStatus,
   onMarkViewed,
@@ -111,6 +129,13 @@ export function StatusView({
   const [includedIds, setIncludedIds] = useState<string[]>([]);
   const [showPrivacyConfigModal, setShowPrivacyConfigModal] = useState(false);
   const [showCreateChannel, setShowCreateChannel] = useState(false);
+  const [showCreateGroupModal, setShowCreateGroupModal] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupDesc, setNewGroupDesc] = useState('');
+  const [newGroupLogo, setNewGroupLogo] = useState('');
+  const [creatingGroup, setCreatingGroup] = useState(false);
+  const [joiningGroupId, setJoiningGroupId] = useState<string | null>(null);
+  const [groupCategoryTab, setGroupCategoryTab] = useState<'official' | 'community'>('official');
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showViewed, setShowViewed] = useState(false);
@@ -124,6 +149,7 @@ export function StatusView({
   const [viewerToast, setViewerToast] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
+  const groupLogoInputRef = useRef<HTMLInputElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartScaleRef = useRef(1);
@@ -184,6 +210,33 @@ export function StatusView({
           c.description.toLowerCase().includes(lowerQ)
       ),
     [channels, lowerQ]
+  );
+
+  const filteredOfficialGroups = useMemo(
+    () =>
+      officialGroups.filter(
+        (g) =>
+          !lowerQ ||
+          g.title.toLowerCase().includes(lowerQ) ||
+          g.description.toLowerCase().includes(lowerQ)
+      ),
+    [officialGroups, lowerQ]
+  );
+
+  const filteredCommunityGroups = useMemo(
+    () =>
+      communityGroups.filter(
+        (g) =>
+          !lowerQ ||
+          g.title.toLowerCase().includes(lowerQ) ||
+          g.description.toLowerCase().includes(lowerQ)
+      ),
+    [communityGroups, lowerQ]
+  );
+
+  const joinedConvIdSet = useMemo(
+    () => new Set(conversations.filter((c) => c.type === 'group').map((c) => c.id)),
+    [conversations]
   );
 
   const orderedForViewer = useMemo(
@@ -665,6 +718,218 @@ export function StatusView({
               ))}
           </div>
         )}
+
+        {/* Groups to Join — Directly Under Status */}
+        <div className="mt-3 pt-3 border-t border-black/6 dark:border-white/8">
+          <div className="px-4 pb-2 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold text-[18px] text-[#111B21] dark:text-[#E9EDEF] flex items-center gap-1.5">
+                <Users className="w-4 h-4 text-[#00A884]" />
+                <span>Groups to Join</span>
+              </h2>
+              <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                Official football &amp; Empire clubs + user Community groups
+              </p>
+            </div>
+            {onCreateCommunityGroup && (
+              <button
+                type="button"
+                onClick={() => setShowCreateGroupModal(true)}
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#25D366] text-[#053322] text-xs font-bold hover:brightness-95 cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                Create Group
+              </button>
+            )}
+          </div>
+
+          <div className="px-4 pb-2.5 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setGroupCategoryTab('official')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                groupCategoryTab === 'official'
+                  ? 'bg-[#D8FDD2] dark:bg-[#0A332C] text-[#008069] dark:text-[#25D366]'
+                  : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#8696A0]'
+              }`}
+            >
+              Official Groups ({filteredOfficialGroups.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setGroupCategoryTab('community')}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
+                groupCategoryTab === 'community'
+                  ? 'bg-[#D8FDD2] dark:bg-[#0A332C] text-[#008069] dark:text-[#25D366]'
+                  : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#8696A0]'
+              }`}
+            >
+              Community Groups ({filteredCommunityGroups.length})
+            </button>
+          </div>
+
+          {groupCategoryTab === 'official' ? (
+            <div className="space-y-1">
+              <div className="px-4 py-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#008069] dark:text-[#25D366]">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>Official Groups - Legalized by Founder</span>
+              </div>
+              {filteredOfficialGroups.map((group) => {
+                const isJoined =
+                  group.memberIds.includes(currentUid) ||
+                  joinedConvIdSet.has(group.conversationId);
+                const memberCount = group.memberIds.length;
+                return (
+                  <div
+                    key={group.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Avatar
+                        name={group.title}
+                        photoUrl={group.photoUrl}
+                        isGroup
+                        size="md"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="font-semibold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
+                            {group.title}
+                          </p>
+                          {group.groupKind === 'empire' && (
+                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9px] font-extrabold uppercase shrink-0">
+                              Empire
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
+                          {group.description}
+                        </p>
+                        <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
+                          {memberCount} {memberCount === 1 ? 'member' : 'members'}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={joiningGroupId === group.id}
+                      onClick={async () => {
+                        if (!onJoinDiscoverableGroup) return;
+                        setJoiningGroupId(group.id);
+                        try {
+                          await onJoinDiscoverableGroup(group);
+                        } finally {
+                          setJoiningGroupId(null);
+                        }
+                      }}
+                      className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                        isJoined
+                          ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
+                          : 'bg-[#25D366] text-[#053322] hover:brightness-95'
+                      }`}
+                    >
+                      {joiningGroupId === group.id
+                        ? 'Opening...'
+                        : isJoined
+                          ? 'Joined - Open Chat'
+                          : 'JOIN'}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="space-y-1">
+              <div className="px-4 py-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696A0]">
+                <span>Community Groups</span>
+                {onCreateCommunityGroup && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateGroupModal(true)}
+                    className="text-[#008069] dark:text-[#25D366] hover:underline normal-case font-bold cursor-pointer"
+                  >
+                    + New Group
+                  </button>
+                )}
+              </div>
+              {filteredCommunityGroups.length === 0 ? (
+                <div className="mx-4 my-2 p-4 rounded-2xl bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/6 dark:border-white/10 text-center space-y-2">
+                  <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+                    No community groups created yet. Be the first to create a public group!
+                  </p>
+                  {onCreateCommunityGroup && (
+                    <button
+                      type="button"
+                      onClick={() => setShowCreateGroupModal(true)}
+                      className="px-3.5 py-1.5 rounded-full bg-[#25D366] text-[#053322] text-xs font-bold cursor-pointer"
+                    >
+                      Create Community Group
+                    </button>
+                  )}
+                </div>
+              ) : (
+                filteredCommunityGroups.map((group) => {
+                  const isJoined =
+                    group.memberIds.includes(currentUid) ||
+                    joinedConvIdSet.has(group.conversationId);
+                  const memberCount = group.memberIds.length;
+                  return (
+                    <div
+                      key={group.id}
+                      className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
+                    >
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <Avatar
+                          name={group.title}
+                          photoUrl={group.photoUrl}
+                          isGroup
+                          size="md"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p className="font-semibold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
+                            {group.title}
+                          </p>
+                          <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
+                            {group.description || 'Community group'}
+                          </p>
+                          <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
+                            {memberCount} {memberCount === 1 ? 'member' : 'members'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={joiningGroupId === group.id}
+                        onClick={async () => {
+                          if (!onJoinDiscoverableGroup) return;
+                          setJoiningGroupId(group.id);
+                          try {
+                            await onJoinDiscoverableGroup(group);
+                          } finally {
+                            setJoiningGroupId(null);
+                          }
+                        }}
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                          isJoined
+                            ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
+                            : 'bg-[#25D366] text-[#053322] hover:brightness-95'
+                        }`}
+                      >
+                        {joiningGroupId === group.id
+                          ? 'Opening...'
+                          : isJoined
+                            ? 'Joined - Open Chat'
+                            : 'JOIN'}
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Channels Section */}
         <div className="mt-3 pt-3 border-t border-black/6 dark:border-white/8">
@@ -1538,6 +1803,129 @@ export function StatusView({
                 )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Create Community Group Modal */}
+      {showCreateGroupModal && (
+        <div
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => setShowCreateGroupModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-white dark:bg-[#111B21] rounded-2xl border border-black/10 dark:border-white/10 shadow-2xl overflow-hidden"
+          >
+            <div className="px-4 py-3.5 bg-[#008069] text-white flex items-center justify-between">
+              <h3 className="font-bold text-base">Create Community Group</h3>
+              <button
+                type="button"
+                onClick={() => setShowCreateGroupModal(false)}
+                aria-label="Close create group modal"
+                className="p-1 rounded-full hover:bg-white/15 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!onCreateCommunityGroup || !newGroupName.trim() || creatingGroup) return;
+                setCreatingGroup(true);
+                try {
+                  await onCreateCommunityGroup({
+                    title: newGroupName.trim(),
+                    description: newGroupDesc.trim(),
+                    photoUrl: newGroupLogo,
+                  });
+                  setNewGroupName('');
+                  setNewGroupDesc('');
+                  setNewGroupLogo('');
+                  setGroupCategoryTab('community');
+                  setShowCreateGroupModal(false);
+                } finally {
+                  setCreatingGroup(false);
+                }
+              }}
+              className="p-4 space-y-3.5"
+            >
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => groupLogoInputRef.current?.click()}
+                  className="w-16 h-16 rounded-full bg-[#F0F2F5] dark:bg-[#202C33] border border-dashed border-[#00A884] flex items-center justify-center overflow-hidden cursor-pointer shrink-0"
+                >
+                  {newGroupLogo ? (
+                    <img
+                      src={newGroupLogo}
+                      alt="Group logo"
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Camera className="w-6 h-6 text-[#00A884]" />
+                  )}
+                </button>
+                <input
+                  ref={groupLogoInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    const compressed = await compressImageFile(file, 512, 160000);
+                    setNewGroupLogo(compressed);
+                  }}
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF]">
+                    Group Logo
+                  </p>
+                  <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                    Tap icon to pick a logo image from your phone
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-[#54656F] dark:text-[#AEBAC1]">
+                  Group Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="e.g. Kampala Music Lovers"
+                  className="w-full h-10 px-3 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] text-sm text-[#111B21] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00A884]"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-xs font-semibold text-[#54656F] dark:text-[#AEBAC1]">
+                  Description
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={250}
+                  value={newGroupDesc}
+                  onChange={(e) => setNewGroupDesc(e.target.value)}
+                  placeholder="What is this group about?"
+                  className="w-full p-3 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] text-sm text-[#111B21] dark:text-white focus:outline-none focus:ring-2 focus:ring-[#00A884]"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={!newGroupName.trim() || creatingGroup}
+                className="w-full py-2.5 rounded-xl bg-[#25D366] hover:brightness-95 text-[#053322] font-bold text-sm disabled:opacity-50 cursor-pointer"
+              >
+                {creatingGroup ? 'Creating Group...' : 'Create & Open Group Chat'}
+              </button>
+            </form>
           </div>
         </div>
       )}

@@ -96,6 +96,8 @@ export function useWebRTCCall({
   const [durationSec, setDurationSec] = useState(0);
   const [mediaNotice, setMediaNotice] = useState<string | null>(null);
   const [localAudioLevel, setLocalAudioLevel] = useState(0);
+  const [remoteAudioReceiving, setRemoteAudioReceiving] = useState(false);
+  const [remoteAudioLevel, setRemoteAudioLevel] = useState(0);
   const [callPhase, setCallPhase] = useState<'connecting' | 'ringing' | 'connected'>('connecting');
   const [isOfflineWaiting, setIsOfflineWaiting] = useState(false);
 
@@ -185,6 +187,109 @@ export function useWebRTCCall({
     stopLoopingCallTone();
     return undefined;
   }, [activeCall, incomingCall, isOfflineWaiting, remotePeers]);
+
+  // Monitor remote streams audio level + WebRTC inbound-rtp audio bytesReceived
+  const prevInboundAudioBytesRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    const peerList = Object.values(remotePeers);
+    const activeStreams = peerList
+      .map((p) => p.stream)
+      .filter((s): s is MediaStream => Boolean(s && s.getAudioTracks().length > 0));
+
+    if (!activeCall || activeStreams.length === 0) {
+      setRemoteAudioReceiving(false);
+      setRemoteAudioLevel(0);
+      prevInboundAudioBytesRef.current = {};
+      return;
+    }
+
+    let rafId = 0;
+    let ctx: AudioContext | null = null;
+    const analysers: Array<{ analyser: AnalyserNode; data: Uint8Array<ArrayBuffer> }> = [];
+
+    try {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      ctx = new AudioCtx();
+      for (const stream of activeStreams) {
+        try {
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 256;
+          src.connect(analyser);
+          analysers.push({
+            analyser,
+            data: new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount)),
+          });
+        } catch {
+          // Ignore individual stream analyser issues
+        }
+      }
+
+      const tick = () => {
+        let maxAvg = 0;
+        for (const item of analysers) {
+          item.analyser.getByteFrequencyData(item.data);
+          let sum = 0;
+          for (let i = 0; i < item.data.length; i++) sum += item.data[i];
+          const avg = sum / item.data.length / 255;
+          if (avg > maxAvg) maxAvg = avg;
+        }
+        setRemoteAudioLevel(maxAvg);
+        rafId = requestAnimationFrame(tick);
+      };
+      if (analysers.length > 0) tick();
+    } catch {
+      // Ignore AudioContext issues
+    }
+
+    const checkStats = async () => {
+      let hasLiveAudioTrack = false;
+      for (const stream of activeStreams) {
+        if (stream.getAudioTracks().some((t) => t.readyState === 'live' && t.enabled && !t.muted)) {
+          hasLiveAudioTrack = true;
+          break;
+        }
+      }
+
+      let bytesGrowing = false;
+      const entries = Object.entries(pcsRef.current);
+      for (const [peerUid, pc] of entries) {
+        try {
+          const stats = await pc.getStats();
+          stats.forEach((report) => {
+            if (
+              report.type === 'inbound-rtp' &&
+              (report.kind === 'audio' || report.mediaType === 'audio')
+            ) {
+              const bytes = Number(report.bytesReceived || 0);
+              const prev = prevInboundAudioBytesRef.current[peerUid] || 0;
+              if (bytes > prev && bytes > 0) {
+                bytesGrowing = true;
+              }
+              prevInboundAudioBytesRef.current[peerUid] = bytes;
+            }
+          });
+        } catch {
+          // Ignore getStats errors
+        }
+      }
+
+      setRemoteAudioReceiving(Boolean(hasLiveAudioTrack || bytesGrowing));
+    };
+
+    void checkStats();
+    const statsInterval = window.setInterval(() => {
+      void checkStats();
+    }, 1000);
+
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      window.clearInterval(statsInterval);
+      if (ctx) void ctx.close();
+    };
+  }, [activeCall, remotePeers]);
 
   // Monitor local microphone audio level for speaker indicator
   useEffect(() => {
@@ -282,8 +387,13 @@ export function useWebRTCCall({
           audio: audioConstraints,
           video: videoConstraints,
         });
+        // Explicitly guarantee microphone starts UNMUTED on both caller & callee
+        stream.getAudioTracks().forEach((track) => {
+          track.enabled = true;
+        });
         localStreamRef.current = stream;
         setLocalStream(stream);
+        setMicEnabled(true);
         return stream;
       } catch {
         if (withVideo) {
@@ -292,17 +402,21 @@ export function useWebRTCCall({
               audio: audioConstraints,
               video: false,
             });
+            audioOnly.getAudioTracks().forEach((track) => {
+              track.enabled = true;
+            });
             localStreamRef.current = audioOnly;
             setLocalStream(audioOnly);
+            setMicEnabled(true);
             setCamEnabled(false);
             setMediaNotice('Camera unavailable — switched automatically to clear HD audio.');
             return audioOnly;
           } catch {
-            setMediaNotice('Microphone/camera permission unavailable — call UI active in preview mode.');
+            setMediaNotice('Microphone/camera permission unavailable — check Chrome Lock icon -> Microphone: Allow.');
             return null;
           }
         }
-        setMediaNotice('Microphone unavailable — call UI active in preview mode.');
+        setMediaNotice('Microphone permission blocked or unavailable — check Chrome Lock icon -> Microphone: Allow.');
         return null;
       }
     },
@@ -415,15 +529,39 @@ export function useWebRTCCall({
       });
 
       pc.ontrack = (event) => {
+        // Ensure incoming audio tracks are explicitly enabled
+        if (event.track.kind === 'audio') {
+          event.track.enabled = true;
+        }
         const incomingStream =
           event.streams && event.streams[0]
             ? event.streams[0]
             : new MediaStream([event.track]);
         setRemotePeers((prev) => {
           const existing = prev[peerUid];
-          if (!event.streams?.[0] && existing?.stream) {
+          if (existing?.stream) {
+            existing.stream.getTracks().forEach((t) => {
+              if (t.kind === 'audio') t.enabled = true;
+            });
             if (!existing.stream.getTracks().some((t) => t.id === event.track.id)) {
               existing.stream.addTrack(event.track);
+              // Return a new MediaStream wrapper reference so <audio>/<video> effects re-bind cleanly
+              return {
+                ...prev,
+                [peerUid]: {
+                  ...existing,
+                  stream: new MediaStream(existing.stream.getTracks()),
+                },
+              };
+            }
+            if (event.streams?.[0] && existing.stream !== event.streams[0]) {
+              return {
+                ...prev,
+                [peerUid]: {
+                  ...existing,
+                  stream: event.streams[0],
+                },
+              };
             }
             return { ...prev };
           }
@@ -784,8 +922,14 @@ export function useWebRTCCall({
     const isVideo = call.type === 'video';
     setMicEnabled(true);
     setCamEnabled(isVideo);
+    setSpeakerEnabled(true);
     callStartedAtRef.current = Date.now();
-    await acquireMedia(isVideo, 'user');
+    const acquired = await acquireMedia(isVideo, 'user');
+    if (acquired) {
+      acquired.getAudioTracks().forEach((t) => {
+        t.enabled = true;
+      });
+    }
 
     const nextActive = Array.from(new Set([...call.activeParticipantIds, currentUid]));
     setActiveCall({ ...call, status: 'active', activeParticipantIds: nextActive });
@@ -862,15 +1006,55 @@ export function useWebRTCCall({
         videoTracks.forEach((t) => {
           t.enabled = next;
         });
-      } else if (next) {
-        const newStream = await acquireMedia(true, facingMode);
-        if (newStream) {
-          const vTrack = newStream.getVideoTracks()[0];
+      } else if (next && navigator.mediaDevices?.getUserMedia) {
+        try {
+          // Request ONLY video so we never disturb, mute, or replace the active audio track
+          const videoOnlyStream = await navigator.mediaDevices.getUserMedia({
+            video: {
+              width: mediaQuality === 'hd' ? { ideal: 1280, max: 1920 } : { ideal: 640 },
+              height: mediaQuality === 'hd' ? { ideal: 720, max: 1080 } : { ideal: 480 },
+              frameRate: { ideal: 30, max: 30 },
+              facingMode,
+            },
+            audio: false,
+          });
+          const vTrack = videoOnlyStream.getVideoTracks()[0];
           if (vTrack) {
-            Object.values(pcsRef.current).forEach((pc) => {
-              pc.addTrack(vTrack, newStream);
-            });
+            localStreamRef.current.addTrack(vTrack);
+            setLocalStream(new MediaStream(localStreamRef.current.getTracks()));
+            for (const [peerUid, pc] of Object.entries(pcsRef.current)) {
+              const existingSender = pc.getSenders().find((s) => s.track?.kind === 'video');
+              if (existingSender) {
+                await existingSender.replaceTrack(vTrack);
+              } else {
+                pc.addTrack(vTrack, localStreamRef.current);
+                if (isCloudMode && activeCall && pc.signalingState === 'stable') {
+                  try {
+                    const offer = await pc.createOffer({
+                      offerToReceiveAudio: true,
+                      offerToReceiveVideo: true,
+                    });
+                    offer.sdp = offer.sdp ? preferClearAudioAndVideoSdp(offer.sdp) : offer.sdp;
+                    await pc.setLocalDescription(offer);
+                    const sigId = safeId('off');
+                    await setDoc(doc(db, 'calls', activeCall.id, 'signals', sigId), {
+                      id: sigId,
+                      fromUid: currentUid,
+                      toUid: peerUid,
+                      kind: 'offer',
+                      payload: JSON.stringify(offer),
+                      createdAt: serverTimestamp(),
+                    });
+                  } catch {
+                    // Ignore renegotiation error
+                  }
+                }
+              }
+            }
           }
+        } catch {
+          setCamEnabled(false);
+          setMediaNotice('Camera unavailable — continuing with clear audio.');
         }
       }
     } else if (next) {
@@ -887,7 +1071,7 @@ export function useWebRTCCall({
         // Ignore
       }
     }
-  }, [acquireMedia, activeCall, camEnabled, currentUid, facingMode, isCloudMode]);
+  }, [acquireMedia, activeCall, camEnabled, currentUid, facingMode, isCloudMode, mediaQuality]);
 
   const switchCamera = useCallback(async () => {
     const nextFacing = facingMode === 'user' ? 'environment' : 'user';
@@ -1035,6 +1219,8 @@ export function useWebRTCCall({
     durationSec,
     mediaNotice,
     localAudioLevel,
+    remoteAudioReceiving,
+    remoteAudioLevel,
     startCall,
     acceptIncomingCall,
     declineIncomingCall,

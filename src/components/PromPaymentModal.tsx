@@ -1,0 +1,425 @@
+import { useEffect, useState } from 'react';
+import { CheckCircle2, Crown, Loader2, ShieldCheck, Smartphone, X } from 'lucide-react';
+import type { PromCrown } from '../types/mirex';
+
+interface PromPaymentModalProps {
+  open: boolean;
+  onClose: () => void;
+  conversationId: string;
+  conversationTitle: string;
+  chatType: 'direct' | 'group';
+  currentUid: string;
+  userDisplayName: string;
+  isCloudMode: boolean;
+  activeKing: PromCrown | null;
+  activeQueen: PromCrown | null;
+  activeMonarch: PromCrown | null;
+  onClaimCrownAfterPayment: (params: {
+    conversationId: string;
+    conversationTitle: string;
+    chatType: 'direct' | 'group';
+    gender: 'male' | 'female';
+    provider: 'mtn' | 'airtel';
+    paymentRef: string;
+  }) => Promise<PromCrown>;
+  onRequireSignIn?: () => void;
+}
+
+export function PromPaymentModal({
+  open,
+  onClose,
+  conversationId,
+  conversationTitle,
+  chatType,
+  currentUid,
+  userDisplayName,
+  isCloudMode,
+  activeKing,
+  activeQueen,
+  activeMonarch,
+  onClaimCrownAfterPayment,
+  onRequireSignIn,
+}: PromPaymentModalProps) {
+  const defaultGender: 'male' | 'female' =
+    chatType === 'group' && activeKing && !activeQueen ? 'female' : 'male';
+
+  const [gender, setGender] = useState<'male' | 'female'>(defaultGender);
+  const [provider, setProvider] = useState<'mtn' | 'airtel'>('mtn');
+  const [phone, setPhone] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [pollingRef, setPollingRef] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [claimedCrown, setClaimedCrown] = useState<PromCrown | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setPollingRef(null);
+      setStatusMsg(null);
+      setErrorMsg(null);
+      setClaimedCrown(null);
+      setSubmitting(false);
+    } else {
+      setGender(
+        chatType === 'group' && activeKing && !activeQueen ? 'female' : 'male'
+      );
+    }
+  }, [open, chatType, activeKing, activeQueen]);
+
+  const isSlotBlocked =
+    chatType === 'direct'
+      ? Boolean(activeMonarch)
+      : gender === 'male'
+        ? Boolean(activeKing)
+        : Boolean(activeQueen);
+
+  const handlePayAndClaim = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+
+    if (!isCloudMode) {
+      setErrorMsg('Please sign in first before paying via MTN MoMo or Airtel Money.');
+      onRequireSignIn?.();
+      return;
+    }
+
+    if (isSlotBlocked) {
+      setErrorMsg(
+        chatType === 'direct'
+          ? 'This chat already has an active Prom King or Queen for the week.'
+          : `The Prom ${gender === 'male' ? 'King' : 'Queen'} slot for this group is already taken until it expires.`
+      );
+      return;
+    }
+
+    const cleanedPhone = phone.replace(/[^\d+]/g, '');
+    if (cleanedPhone.length < 9) {
+      setErrorMsg('Enter your valid MTN or Airtel Uganda phone number (e.g. 077... or 070...).');
+      return;
+    }
+
+    const roleLabel = gender === 'male' ? 'Prom King' : 'Prom Queen';
+    setSubmitting(true);
+    try {
+      const resp = await fetch('/api/payments/momo/initiate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          phone: cleanedPhone,
+          uid: currentUid,
+          displayName: userDisplayName,
+          purpose: `${roleLabel} (7 Days) - ${conversationTitle.slice(0, 28)}`,
+        }),
+      });
+      const json = (await resp.json()) as {
+        referenceId?: string;
+        status?: string;
+        message?: string;
+        redirectUrl?: string | null;
+        error?: string;
+      };
+
+      if (!resp.ok || !json.referenceId) {
+        setErrorMsg(json.error || 'Could not initiate Mobile Money payment.');
+        return;
+      }
+
+      setPollingRef(json.referenceId);
+      setStatusMsg(
+        json.message ||
+          `Approve the 5,000 UGX ${provider.toUpperCase()} Mobile Money prompt on your phone.`
+      );
+
+      if (json.redirectUrl) {
+        window.location.assign(json.redirectUrl);
+        return;
+      }
+
+      for (let attempt = 0; attempt < 24; attempt++) {
+        await new Promise((r) => setTimeout(r, 3000));
+        const stResp = await fetch(
+          `/api/payments/momo/status/${encodeURIComponent(json.referenceId)}`
+        );
+        const stJson = (await stResp.json()) as { status?: string; reason?: string };
+
+        if (stJson.status === 'SUCCESSFUL') {
+          const won = await onClaimCrownAfterPayment({
+            conversationId,
+            conversationTitle,
+            chatType,
+            gender,
+            provider,
+            paymentRef: json.referenceId,
+          });
+          setClaimedCrown(won);
+          setStatusMsg(
+            `Payment verified! You are now ${roleLabel} of the Week for 7 days!`
+          );
+          setPollingRef(null);
+          return;
+        }
+        if (stJson.status === 'FAILED' || stJson.status === 'CANCELLED') {
+          setErrorMsg(
+            stJson.reason || 'Payment was cancelled or declined on Mobile Money.'
+          );
+          setPollingRef(null);
+          return;
+        }
+      }
+
+      setStatusMsg('Still awaiting Mobile Money PIN approval. Tap Check Status if already paid.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to reach Mobile Money service.'
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleCheckStatus = async () => {
+    if (!pollingRef || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const stResp = await fetch(
+        `/api/payments/momo/status/${encodeURIComponent(pollingRef)}`
+      );
+      const stJson = (await stResp.json()) as { status?: string; reason?: string };
+      if (stJson.status === 'SUCCESSFUL') {
+        const won = await onClaimCrownAfterPayment({
+          conversationId,
+          conversationTitle,
+          chatType,
+          gender,
+          provider,
+          paymentRef: pollingRef,
+        });
+        setClaimedCrown(won);
+        setStatusMsg('Payment confirmed! Crown awarded for 7 days!');
+        setPollingRef(null);
+      } else if (stJson.status === 'FAILED' || stJson.status === 'CANCELLED') {
+        setErrorMsg(stJson.reason || 'Payment failed or was cancelled.');
+        setPollingRef(null);
+      } else {
+        setStatusMsg('Payment still pending — approve the prompt on your phone and retry.');
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to verify payment.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (!open) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-md bg-white dark:bg-[#111B21] rounded-2xl border border-amber-500/35 shadow-2xl overflow-hidden"
+      >
+        <div className="px-5 py-4 bg-gradient-to-r from-amber-500 via-yellow-500 to-amber-600 text-[#231702] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="w-9 h-9 rounded-full bg-white/30 flex items-center justify-center shrink-0">
+              <Crown className="w-5 h-5 text-[#231702]" />
+            </span>
+            <div className="min-w-0">
+              <h3 className="font-bold text-base truncate">
+                Wear the Crown — 5,000 UGX
+              </h3>
+              <p className="text-[11px] font-semibold opacity-90 truncate">
+                {conversationTitle} · First to pay wins for 7 days
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Prom payment modal"
+            className="p-1.5 rounded-full hover:bg-black/10 cursor-pointer shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-5 space-y-4">
+          {claimedCrown ? (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-500/15 to-yellow-500/15 border border-amber-500/40 text-center space-y-2">
+              <Crown className="w-10 h-10 text-amber-500 mx-auto animate-bounce" />
+              <p className="text-base font-extrabold text-[#111B21] dark:text-white">
+                {claimedCrown.role === 'queen' ? '👑 Prom Queen of the Week' : '👑 Prom King of the Week'}
+              </p>
+              <p className="text-xs text-[#54656F] dark:text-[#AEBAC1]">
+                Your gold crown is now shining at the top of <strong>{conversationTitle}</strong> and across the Chat List for 7 days!
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full py-2.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-[#231702] font-bold text-sm cursor-pointer mt-2"
+              >
+                Done
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="p-3 rounded-xl bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/8 dark:border-white/10 text-xs text-[#54656F] dark:text-[#AEBAC1] space-y-1">
+                <p className="font-bold text-[#111B21] dark:text-white">
+                  No Voting. First to Pay 5,000 UGX Wins!
+                </p>
+                <p>
+                  {chatType === 'group'
+                    ? 'This group has 2 royal spots: 1 Prom King (Male) and 1 Prom Queen (Female). Each crown lasts 7 days.'
+                    : 'In 1-on-1 chats, ONLY 1 crown exists: the first person to pay becomes Prom King or Prom Queen for 7 days.'}
+                </p>
+              </div>
+
+              {/* Select Role / Gender */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-[#111B21] dark:text-white">
+                  Choose Your Crown Title
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={chatType === 'group' ? Boolean(activeKing) : Boolean(activeMonarch)}
+                    onClick={() => setGender('male')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      gender === 'male'
+                        ? 'border-amber-500 bg-amber-500/12 text-[#111B21] dark:text-white'
+                        : 'border-black/10 dark:border-white/10 bg-white dark:bg-[#182229]'
+                    }`}
+                  >
+                    <p className="text-xs font-extrabold">👑 Prom King</p>
+                    <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                      {chatType === 'group' && activeKing
+                        ? `Taken by ${activeKing.winnerName}`
+                        : 'Male · 5,000 UGX'}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={chatType === 'group' ? Boolean(activeQueen) : Boolean(activeMonarch)}
+                    onClick={() => setGender('female')}
+                    className={`p-3 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      gender === 'female'
+                        ? 'border-amber-500 bg-amber-500/12 text-[#111B21] dark:text-white'
+                        : 'border-black/10 dark:border-white/10 bg-white dark:bg-[#182229]'
+                    }`}
+                  >
+                    <p className="text-xs font-extrabold">👑 Prom Queen</p>
+                    <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                      {chatType === 'group' && activeQueen
+                        ? `Taken by ${activeQueen.winnerName}`
+                        : 'Female · 5,000 UGX'}
+                    </p>
+                  </button>
+                </div>
+              </div>
+
+              {/* Mobile Money Provider */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-[#111B21] dark:text-white">
+                  Pay 5,000 UGX via Mobile Money
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setProvider('mtn')}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                      provider === 'mtn'
+                        ? 'border-amber-500 bg-amber-400/20 text-amber-800 dark:text-amber-300'
+                        : 'border-black/10 dark:border-white/10 text-[#54656F] dark:text-[#AEBAC1]'
+                    }`}
+                  >
+                    MTN MoMo
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setProvider('airtel')}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold cursor-pointer ${
+                      provider === 'airtel'
+                        ? 'border-rose-500 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        : 'border-black/10 dark:border-white/10 text-[#54656F] dark:text-[#AEBAC1]'
+                    }`}
+                  >
+                    Airtel Money
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#54656F] dark:text-[#AEBAC1]">
+                  Uganda Mobile Money Number
+                </label>
+                <div className="flex items-center gap-2 px-3 h-11 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] border border-black/10 dark:border-white/10">
+                  <Smartphone className="w-4 h-4 text-[#00A884] shrink-0" />
+                  <input
+                    type="tel"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder={provider === 'mtn' ? '0772 000 000' : '0701 000 000'}
+                    className="flex-1 bg-transparent text-sm text-[#111B21] dark:text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              {statusMsg && (
+                <div className="p-3 rounded-xl bg-[#EEF8F2] dark:bg-[#172C24] border border-[#00A884]/30 text-xs text-[#075E54] dark:text-[#25D366] flex items-start gap-2">
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{statusMsg}</span>
+                </div>
+              )}
+
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs text-rose-600 dark:text-rose-300">
+                  {errorMsg}
+                </div>
+              )}
+
+              <div className="flex items-center gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={submitting || isSlotBlocked}
+                  onClick={() => void handlePayAndClaim()}
+                  className="flex-1 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-yellow-500 hover:brightness-95 text-[#231702] font-extrabold text-sm flex items-center justify-center gap-2 shadow-md disabled:opacity-50 cursor-pointer"
+                >
+                  {submitting ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Processing...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Crown className="w-4 h-4" />
+                      <span>PAY 5,000 UGX</span>
+                    </>
+                  )}
+                </button>
+                {pollingRef && (
+                  <button
+                    type="button"
+                    disabled={submitting}
+                    onClick={() => void handleCheckStatus()}
+                    className="px-3.5 py-3 rounded-xl bg-[#00A884] text-white text-xs font-bold cursor-pointer shrink-0"
+                  >
+                    Check Status
+                  </button>
+                )}
+              </div>
+
+              <p className="text-[11px] text-center text-[#667781] dark:text-[#8696A0] flex items-center justify-center gap-1">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#00A884]" />
+                Real Mobile Money verification · Automatically expires after 7 days
+              </p>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

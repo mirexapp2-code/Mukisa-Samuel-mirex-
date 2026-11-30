@@ -93,6 +93,7 @@ import type {
   Contact,
   Conversation,
   ConversationMember,
+  DiscoverableGroup,
   MediaQuality,
   Message,
   PhotoItem,
@@ -1509,7 +1510,7 @@ export function useMirexStore() {
 
     const unsubs: Array<() => void> = [];
     uids.forEach((peerUid) => {
-      if (!peerUid || peerUid.startsWith('demo_')) return;
+      if (!peerUid || peerUid.startsWith('offline_')) return;
       const unsub = onSnapshot(
         doc(db, 'users', peerUid),
         (snap) => {
@@ -3074,7 +3075,7 @@ export function useMirexStore() {
 
       const hasCloudPeer =
         Boolean(effectiveContact.linkedUid) &&
-        !effectiveContact.linkedUid.startsWith('demo_') &&
+        !effectiveContact.linkedUid.startsWith('offline_') &&
         !effectiveContact.linkedUid.startsWith('offline_');
       const peerUid = hasCloudPeer
         ? effectiveContact.linkedUid
@@ -3342,6 +3343,55 @@ export function useMirexStore() {
       }
     },
     [currentUid, firebaseUser, notify, userPublic.displayName, userPublic.photoUrl]
+  );
+
+  // Ensure a joined discoverable group exists in local workspace when offline / signed-out
+  const ensureLocalGroupConversation = useCallback(
+    (group: DiscoverableGroup): string => {
+      const convId = group.conversationId || group.id;
+      const exists = localWs.conversations.some((c) => c.id === convId);
+      if (!exists) {
+        const nowMs = Date.now();
+        const conv: Conversation = {
+          id: convId,
+          type: 'group',
+          title: group.title,
+          description: group.description,
+          photoUrl: group.photoUrl || '',
+          creatorId: group.creatorId || 'mirex_official',
+          participantIds: Array.from(new Set([...(group.memberIds || []), currentUid])),
+          adminIds: [group.creatorId || currentUid],
+          lastMessageText: `Joined ${group.title}`,
+          lastMessageSenderId: currentUid,
+          lastMessageAt: nowMs,
+          unreadCount: 0,
+          createdAt: nowMs,
+          updatedAt: nowMs,
+        };
+        const myMember: ConversationMember = {
+          uid: currentUid,
+          displayName: userPublic.displayName,
+          photoUrl: userPublic.photoUrl,
+          role: group.creatorId === currentUid ? 'admin' : 'member',
+          joinedAt: nowMs,
+          updatedAt: nowMs,
+        };
+        setLocalWs((prev) => {
+          if (prev.conversations.some((c) => c.id === convId)) return prev;
+          return {
+            ...prev,
+            conversations: [conv, ...prev.conversations],
+            membersByConv: {
+              ...prev.membersByConv,
+              [convId]: [myMember],
+            },
+          };
+        });
+      }
+      setActiveConvId(convId);
+      return convId;
+    },
+    [currentUid, localWs.conversations, userPublic.displayName, userPublic.photoUrl]
   );
 
   // Add member to group
@@ -4683,6 +4733,7 @@ export function useMirexStore() {
     importBulkPhoneNumbers,
     startDirectChat,
     createGroup,
+    ensureLocalGroupConversation,
     updateGroupInfo,
     addGroupMember,
     removeGroupMember,

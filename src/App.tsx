@@ -51,9 +51,10 @@ import { MusicProvider } from './contexts/MusicContext';
 import { useMirexStore } from './hooks/useMirexStore';
 import { useWebRTCCall } from './hooks/useWebRTCCall';
 import { useRewardsAndWorld } from './hooks/useRewardsAndWorld';
+import { useGroupsAndProm } from './hooks/useGroupsAndProm';
 import { getStoredGuestUser } from './lib/guestUser';
 import { compressImageFile } from './lib/mediaUtils';
-import type { ActiveTab, Contact, Conversation } from './types/mirex';
+import type { ActiveTab, Contact, Conversation, DiscoverableGroup } from './types/mirex';
 
 const OFFLINE_PREVIEW_KEY = 'mirex_offline_preview_v1';
 
@@ -99,6 +100,56 @@ function MirexApp() {
     userPublic: store.userPublic,
     notify: store.notify,
   });
+
+  const handleOpenJoinedGroup = useCallback(
+    (convId: string) => {
+      store.setActiveConvId(convId);
+      setOverlayView(null);
+      setActiveTab('chats');
+    },
+    [store]
+  );
+
+  const groupsAndProm = useGroupsAndProm({
+    currentUid: store.currentUid,
+    userPublic: store.userPublic,
+    isCloudMode: store.isCloudMode,
+    onAfterJoinConversation: handleOpenJoinedGroup,
+  });
+
+  const handleJoinDiscoverableGroup = useCallback(
+    async (group: DiscoverableGroup) => {
+      try {
+        await groupsAndProm.joinDiscoverableGroup(
+          group,
+          store.ensureLocalGroupConversation
+        );
+        store.notify(`Opened ${group.title}`);
+      } catch (err) {
+        store.notify(
+          err instanceof Error ? err.message : `Could not join ${group.title}`
+        );
+      }
+    },
+    [groupsAndProm, store]
+  );
+
+  const handleCreateCommunityGroup = useCallback(
+    async (input: { title: string; description: string; photoUrl: string }) => {
+      try {
+        await groupsAndProm.createCommunityGroup(
+          input,
+          store.ensureLocalGroupConversation
+        );
+        store.notify(`Created "${input.title}"`);
+      } catch (err) {
+        store.notify(
+          err instanceof Error ? err.message : 'Could not create group'
+        );
+      }
+    },
+    [groupsAndProm, store]
+  );
 
   const [transferAlertsOpen, setTransferAlertsOpen] = useState(false);
   const [dailyQuizOpen, setDailyQuizOpen] = useState(false);
@@ -358,6 +409,7 @@ function MirexApp() {
           onRefreshVerification={() => void store.refreshEmailVerificationStatus()}
           onOpenInvite={() => openContacts('invite')}
           onUnblockUser={store.unblockUser}
+          promHistory={groupsAndProm.myPromHistory}
           onUpdateProfile={store.updateProfile}
         />
       );
@@ -443,6 +495,7 @@ function MirexApp() {
               })
             }
             onSignIn={() => setAuthModalOpen(true)}
+            activePromCrowns={groupsAndProm.activePromCrowns}
           />
         );
       case 'livechat':
@@ -469,6 +522,11 @@ function MirexApp() {
             userPublic={store.userPublic}
             contacts={store.contacts}
             photos={store.photos}
+            officialGroups={groupsAndProm.officialGroups}
+            communityGroups={groupsAndProm.communityGroups}
+            conversations={store.conversations}
+            onJoinDiscoverableGroup={handleJoinDiscoverableGroup}
+            onCreateCommunityGroup={handleCreateCommunityGroup}
             onCreateStatus={store.createStatus}
             onDeleteStatus={store.deleteStatus}
             onMarkViewed={store.markStatusViewed}
@@ -722,6 +780,9 @@ function MirexApp() {
               await store.sendMessage(convId, { type: 'text', text });
               store.notify('Shared to chat');
             }}
+            officialGroups={groupsAndProm.officialGroups}
+            communityGroups={groupsAndProm.communityGroups}
+            onJoinDiscoverableGroup={handleJoinDiscoverableGroup}
             onNotify={store.notify}
           />
         );
@@ -1093,6 +1154,8 @@ function MirexApp() {
             groupFanAwards={rewards.groupFanAwards}
             onClaimFanAward={rewards.claimOrRecordGroupFanWinner}
             onOpenGoldModal={() => setGoldModalOpen(true)}
+            activePromCrowns={groupsAndProm.activePromCrowns}
+            onClaimPromCrownAfterPayment={groupsAndProm.claimPromCrownAfterPayment}
             onOpenMusic={() => {
               store.setActiveConvId('');
               setActiveTab('media');
@@ -1314,6 +1377,8 @@ function MirexApp() {
         durationSec={rtc.durationSec}
         mediaNotice={rtc.mediaNotice}
         localAudioLevel={rtc.localAudioLevel}
+        remoteAudioReceiving={rtc.remoteAudioReceiving}
+        remoteAudioLevel={rtc.remoteAudioLevel}
         onAcceptIncoming={rtc.acceptIncomingCall}
         onDeclineIncoming={rtc.declineIncomingCall}
         onToggleMic={rtc.toggleMic}

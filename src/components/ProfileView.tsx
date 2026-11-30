@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Crown,
   Database,
   Lock,
   LogIn,
@@ -33,6 +34,7 @@ import type {
   Contact,
   MediaQuality,
   PrivacyLevel,
+  PromHistoryEntry,
   UserPrivate,
   UserPublic,
 } from '../types/mirex';
@@ -55,6 +57,7 @@ interface ProfileViewProps {
   onRefreshVerification?: () => void;
   onOpenInvite: () => void;
   onUnblockUser?: (uid: string, name?: string) => void;
+  promHistory?: PromHistoryEntry[];
   onUpdateProfile: (updates: {
     displayName?: string;
     about?: string;
@@ -87,6 +90,7 @@ export function ProfileView({
   emailVerified,
   contacts = [],
   peerProfiles = {},
+  promHistory = [],
   onBack,
   onSignIn,
   onSignOut,
@@ -681,6 +685,49 @@ export function ProfileView({
                   </div>
                 );
               })}
+            </div>
+          )}
+        </div>
+
+        {/* Prom History (Real Count + Dates) */}
+        <div className="bg-white dark:bg-[#111B21] rounded-2xl p-4 shadow-xs border border-amber-500/25 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-[#111B21] dark:text-[#E9EDEF]">
+              <Crown className="w-4 h-4 text-amber-500 drop-shadow-[0_0_6px_rgba(245,158,11,0.7)]" />
+              <span>
+                Prom History: Been King/Queen {promHistory.length}{' '}
+                {promHistory.length === 1 ? 'Time' : 'Times'}
+              </span>
+            </div>
+            <span className="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[11px] font-extrabold tabular-nums">
+              {promHistory.length}
+            </span>
+          </div>
+
+          {promHistory.length === 0 ? (
+            <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+              0 times yet. Pay 5,000 UGX first inside any chat or group to wear the crown for 7 days!
+            </p>
+          ) : (
+            <div className="divide-y divide-black/5 dark:divide-white/5">
+              {promHistory.map((entry) => (
+                <div
+                  key={entry.id}
+                  className="py-2 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
+                      👑 {entry.role === 'queen' ? 'Prom Queen' : 'Prom King'} · {entry.conversationTitle}
+                    </p>
+                    <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                      {new Date(entry.paidAt).toLocaleDateString()} – {new Date(entry.expiresAt).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 shrink-0 tabular-nums">
+                    {entry.amountUgx.toLocaleString()} UGX
+                  </span>
+                </div>
+              ))}
             </div>
           )}
         </div>

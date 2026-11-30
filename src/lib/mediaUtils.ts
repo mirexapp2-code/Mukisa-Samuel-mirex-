@@ -231,7 +231,6 @@ export function isProfileOnline(
   profile: Pick<UserPublic, 'uid' | 'isOnline' | 'lastSeen'> | undefined
 ): boolean {
   if (!profile?.isOnline) return false;
-  if (profile.uid.startsWith('demo_')) return true;
   if (!profile.lastSeen) return true;
   return Date.now() - profile.lastSeen < 80_000;
 }

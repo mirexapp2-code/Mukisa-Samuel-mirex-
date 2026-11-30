@@ -10,6 +10,7 @@ import {
   Camera,
   Check,
   CheckCheck,
+  Crown,
   Download,
   Image as ImageIcon,
   LogIn,
@@ -37,6 +38,7 @@ import type {
   Conversation,
   ConversationMember,
   Message,
+  PromCrown,
   StarredMessageItem,
   UserPublic,
 } from '../types/mirex';
@@ -81,6 +83,7 @@ interface ChatListPaneProps {
   onQuickCameraPhoto: (file: File) => void;
   onToggleTheme: () => void;
   onSignIn: () => void;
+  activePromCrowns?: PromCrown[];
 }
 
 function HighlightMatch({ text, query }: { text: string; query: string }) {
@@ -141,6 +144,7 @@ export function ChatListPane({
   onQuickCameraPhoto,
   onToggleTheme,
   onSignIn,
+  activePromCrowns = [],
 }: ChatListPaneProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [chatFilter, setChatFilter] = useState<'all' | 'unread' | 'favorites' | 'groups'>('all');
@@ -803,6 +807,54 @@ export function ChatListPane({
 
       {/* Chat Stream List */}
       <div className="flex-1 overflow-y-auto pb-20">
+        {/* Prom King / Queen Spotlight Strip ON TOP of Chat List */}
+        {!showArchived && !showStarredView && !trimmedQuery && (
+          <div className="mx-3 mt-1.5 mb-1.5 p-2.5 rounded-2xl bg-gradient-to-r from-amber-500/12 via-yellow-400/10 to-amber-500/12 border border-amber-500/30">
+            {activePromCrowns.length === 0 ? (
+              <div className="flex items-center gap-2 text-xs text-[#54656F] dark:text-[#E9EDEF]">
+                <span className="w-7 h-7 rounded-full bg-amber-500/20 flex items-center justify-center shrink-0">
+                  <Crown className="w-4 h-4 text-amber-500" />
+                </span>
+                <p className="text-[11.5px] font-medium leading-snug">
+                  No Prom King/Queen yet - Be the first to pay 5000/= and wear the crown 👑
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-1.5 text-[10.5px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  <Crown className="w-3.5 h-3.5 text-amber-500 drop-shadow-[0_0_6px_rgba(245,158,11,0.8)]" />
+                  <span>Prom Kings &amp; Queens of the Week</span>
+                </div>
+                <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                  {activePromCrowns.map((crown) => (
+                    <button
+                      key={crown.id}
+                      type="button"
+                      onClick={() => onSelectConv(crown.conversationId)}
+                      className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl bg-white/90 dark:bg-[#182229] border border-amber-400/45 shadow-xs hover:border-amber-500 shrink-0 cursor-pointer text-left"
+                    >
+                      <Avatar
+                        name={crown.winnerName}
+                        photoUrl={crown.winnerPhotoUrl}
+                        size="xs"
+                      />
+                      <div className="min-w-0 max-w-[140px]">
+                        <p className="text-[11.5px] font-extrabold text-amber-700 dark:text-amber-300 truncate flex items-center gap-1">
+                          <span aria-hidden="true">👑</span>
+                          <span className="truncate">{crown.winnerName}</span>
+                        </p>
+                        <p className="text-[10px] text-[#667781] dark:text-[#8696A0] truncate">
+                          {crown.role === 'queen' ? 'Prom Queen' : 'Prom King'} · {crown.conversationTitle}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Archived Row (always accessible on Chats Home matching Screen 1) */}
         {!showArchived && !showStarredView && !trimmedQuery && (
           <button
@@ -1073,10 +1125,7 @@ export function ChatListPane({
                       name={conv.title}
                       photoUrl={displayPhoto}
                       isGroup={conv.type === 'group'}
-                      isOnline={
-                        !isBlockedPeer &&
-                        (Boolean(matchedTeam?.onlineFans) || isProfileOnline(peerProfile))
-                      }
+                      isOnline={!isBlockedPeer && isProfileOnline(peerProfile)}
                       size={matchedTeam ? 'lg' : 'md'}
                     />
                     {isSelected && (
@@ -1098,6 +1147,14 @@ export function ChatListPane({
                         >
                           <HighlightMatch text={conv.title} query={trimmedQuery} />
                         </span>
+                        {activePromCrowns.some((c) => c.conversationId === conv.id) && (
+                          <span
+                            title="Has active Prom King / Queen"
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-500/18 text-amber-600 dark:text-amber-300 text-[10px] font-bold shrink-0 shadow-[0_0_8px_rgba(245,158,11,0.35)]"
+                          >
+                            <Crown className="w-3 h-3 text-amber-500" />
+                          </span>
+                        )}
                         {(conv.id.startsWith('sys_') || conv.creatorId === 'mirex_official') && (
                           <BadgeCheck
                             aria-label="Verified Mirex official account"
@@ -1136,7 +1193,7 @@ export function ChatListPane({
 
                     {matchedTeam && (
                       <p className="text-xs font-semibold text-[#008069] dark:text-[#25D366] truncate mt-0.5">
-                        {matchedTeam.label} · {matchedTeam.onlineFans.toLocaleString()} fans online
+                        {matchedTeam.label} · {conv.participantIds.length} {conv.participantIds.length === 1 ? 'member' : 'members'}
                       </p>
                     )}
 

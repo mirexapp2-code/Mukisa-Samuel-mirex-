@@ -163,7 +163,7 @@ export function ContactsModal({
   const isOnMirex = useMemo(
     () => (c: Contact) =>
       isCloudMode
-        ? Boolean(c.linkedUid && !c.linkedUid.startsWith('demo_'))
+        ? Boolean(c.linkedUid && !c.linkedUid.startsWith('offline_'))
         : Boolean(c.linkedUid),
     [isCloudMode]
   );

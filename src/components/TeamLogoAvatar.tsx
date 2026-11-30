@@ -312,6 +312,32 @@ export const TeamLogoAvatar: React.FC<TeamLogoAvatarProps> = ({
           </svg>
         );
 
+      case 'g_chicago_empire':
+      case 'g_killer_road_empire':
+      case 'g_32_gang_empire':
+      case 'g_busamaga_turf_empire':
+        return (
+          <svg viewBox="0 0 64 64" className="w-full h-full">
+            <circle
+              cx="32"
+              cy="32"
+              r="30"
+              fill={team.crestPrimary}
+              stroke={team.crestSecondary}
+              strokeWidth="3.5"
+            />
+            <circle cx="32" cy="32" r="24" fill="none" stroke={team.crestAccent} strokeWidth="1.3" opacity="0.8" />
+            <path
+              d="M17 42 L20 22 L28 30 L32 18 L36 30 L44 22 L47 42 Z"
+              fill={team.crestSecondary}
+              stroke={team.crestAccent}
+              strokeWidth="1.5"
+              strokeLinejoin="round"
+            />
+            <rect x="17" y="44" width="30" height="4.5" rx="2" fill={team.crestAccent} />
+          </svg>
+        );
+
       default:
         return (
           <svg viewBox="0 0 64 64" className="w-full h-full">
@@ -347,8 +373,7 @@ export const TeamLogoAvatar: React.FC<TeamLogoAvatarProps> = ({
 
       {showOnlineDot && (
         <span
-          aria-label="Fans online"
-          title={`${team.onlineFans.toLocaleString()} fans online`}
+          aria-label="Active group"
           className={`absolute bottom-0 right-0 rounded-full bg-[#25D366] border-white dark:border-[#111B21] ${DOT_SIZE_MAP[size]}`}
         />
       )}

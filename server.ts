@@ -1490,14 +1490,19 @@ async function startServer() {
       phone?: string;
       uid?: string;
       displayName?: string;
+      purpose?: string;
     };
 
     const provider = body?.provider === 'airtel' ? 'airtel' : 'mtn';
     const rawPhone = typeof body?.phone === 'string' ? body.phone.replace(/[^\d+]/g, '') : '';
     const uid = typeof body?.uid === 'string' ? body.uid.trim() : '';
+    const purposeLabel =
+      typeof body?.purpose === 'string' && body.purpose.trim()
+        ? body.purpose.trim().slice(0, 60)
+        : 'Mirex Gold 1 Month';
 
     if (!uid) {
-      res.status(401).json({ error: 'Please sign in before upgrading to Mirex Gold.' });
+      res.status(401).json({ error: 'Please sign in before completing Mobile Money payment.' });
       return;
     }
     if (rawPhone.length < 9) {
@@ -1508,7 +1513,7 @@ async function startServer() {
     const normalizedPhone = rawPhone.startsWith('0')
       ? `256${rawPhone.slice(1)}`
       : rawPhone.replace(/^\+/, '');
-    const txRef = `MIREX_GOLD_${Date.now()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    const txRef = `MIREX_PAY_${Date.now()}_${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
 
     // Option 1: Real Flutterwave Uganda Mobile Money API if configured
     const flwKey = process.env.FLW_SECRET_KEY?.trim();
@@ -1528,7 +1533,7 @@ async function startServer() {
             email: `${uid}@mirex.app`,
             phone_number: normalizedPhone,
             fullname: body?.displayName || 'Mirex Member',
-            meta: { uid, plan: 'mirex_gold_monthly' },
+            meta: { uid, plan: purposeLabel },
           }),
         });
         const flwJson = (await flwResp.json()) as {
@@ -1604,8 +1609,8 @@ async function startServer() {
             currency: momoEnv === 'production' ? 'UGX' : 'EUR',
             externalId: txRef,
             payer: { partyIdType: 'MSISDN', partyId: normalizedPhone },
-            payerMessage: 'Mirex Gold 1 Month',
-            payeeNote: `Mirex Gold (${uid})`,
+            payerMessage: purposeLabel,
+            payeeNote: `${purposeLabel} (${uid})`,
           }),
         });
         if (payResp.status !== 202 && !payResp.ok) {
