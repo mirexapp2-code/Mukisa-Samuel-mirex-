@@ -712,7 +712,7 @@ export function StatusView({
               }`}
             >
               <Video className="w-3.5 h-3.5 text-[#25D366]" />
-              <span>Videos · Mirex TV</span>
+              <span>Videos · Mirex Vibes</span>
               {mirexTVVideoCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#25D366] text-[#052814] text-[10px] font-extrabold leading-none">
                   {mirexTVVideoCount}
@@ -723,7 +723,11 @@ export function StatusView({
         </div>
       )}
 
-      {mirexTVOpen && mirexTVElement}
+      {mirexTVOpen && (
+        <div className="fixed inset-0 z-50 animate-in slide-in-from-bottom duration-300">
+          {mirexTVElement}
+        </div>
+      )}
 
       {showSearch && (
         <div className="px-4 pb-2.5 shrink-0">
