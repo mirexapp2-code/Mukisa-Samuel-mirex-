@@ -1197,13 +1197,13 @@ function MirexApp() {
         }`}
       >
         {/* Active Screen Content */}
-        <div className="flex-1 min-h-0 overflow-hidden">{renderLeftPane()}</div>
+        <div className="flex-1 min-h-0 overflow-hidden pb-[95px] lg:pb-0">{renderLeftPane()}</div>
 
         {/* Mobile Bottom Navigation Bar */}
         {overlayView === null && (
           <nav
             aria-label="Primary navigation"
-            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 flex items-center overflow-x-auto no-scrollbar px-2 gap-2 shrink-0"
+            className="fixed bottom-0 inset-x-0 lg:hidden h-[85px] bg-black dark:bg-black border-t border-white/20 flex items-center overflow-x-auto no-scrollbar px-3 gap-3 z-[9999] shadow-2xl"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
