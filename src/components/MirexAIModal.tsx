@@ -48,12 +48,12 @@ interface MirexAIModalProps {
 }
 
 const STORAGE_KEY = 'mirex_ai_thread_v1';
-const META_SESSION_COOKIE = 'mirex_meta_ai_session';
+const MIREX_AI_SESSION_COOKIE = 'mirex_ai_session';
 
 const WELCOME_MSG: MirexAIMessage = {
   id: 'ai_welcome',
   role: 'model',
-  text: 'Hello! I am Meta AI inside Mirex. Ask me anything, search the live web, analyze photos, or get football & business ideas — right here without leaving Mirex.',
+  text: 'Hello! I am Mirex AI inside Mirex. Ask me anything, search the live web, analyze photos, or get football & business ideas — right here without leaving Mirex.',
   createdAt: Date.now(),
 };
 
@@ -451,7 +451,7 @@ export function MirexAIModal({
     if (isOpen) {
       // Persist session cookie & DOM storage marker so user never needs to re-open/login
       try {
-        document.cookie = `${META_SESSION_COOKIE}=active; max-age=31536000; path=/; SameSite=Lax`;
+        document.cookie = `${MIREX_AI_SESSION_COOKIE}=active; max-age=31536000; path=/; SameSite=Lax`;
       } catch {
         // Ignore cookie restriction in sandboxed environments
       }
@@ -673,15 +673,15 @@ export function MirexAIModal({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
                     <h2 className="font-bold text-[16px] text-[#111B21] dark:text-[#E9EDEF] truncate">
-                      Meta AI
+                      Mirex AI
                     </h2>
                     <span className="w-2 h-2 rounded-full bg-[#00C853] shrink-0" />
                   </div>
                   <p className="text-[11px] text-[#008069] dark:text-[#25D366] font-medium truncate">
                     {isOpeningLoader
-                      ? 'Opening Meta AI...'
+                      ? 'Opening Mirex AI...'
                       : loading
-                        ? 'Meta AI is replying...'
+                        ? 'Mirex AI is replying...'
                         : 'Auto-opened in Mirex'}
                   </p>
                 </div>
@@ -691,8 +691,8 @@ export function MirexAIModal({
                 <button
                   type="button"
                   onClick={triggerOpeningSequence}
-                  aria-label="Reload Meta AI"
-                  title="Reload Meta AI"
+                  aria-label="Reload Mirex AI"
+                  title="Reload Mirex AI"
                   className="min-w-[38px] min-h-[38px] rounded-full flex items-center justify-center text-[#0064E0] dark:text-[#38BDF8] hover:bg-[#0064E0]/10 cursor-pointer"
                 >
                   <RotateCw className={`w-4 h-4 ${isOpeningLoader ? 'animate-spin' : ''}`} />
@@ -726,13 +726,13 @@ export function MirexAIModal({
           );
         })()}
 
-        {/* Opening Meta AI Animated Progress Bar */}
+        {/* Opening Mirex AI Animated Progress Bar */}
         {isOpeningLoader && (
           <div className="px-4 py-2 bg-[#F0F7FF] dark:bg-[#132232] border-b border-[#0064E0]/15 shrink-0 space-y-1.5">
             <div className="flex items-center justify-between text-[11px] font-semibold text-[#0064E0] dark:text-[#38BDF8]">
               <span className="inline-flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 animate-pulse" />
-                Opening Meta AI...
+                Opening Mirex AI...
               </span>
               <span className="tabular-nums">{openingProgress}%</span>
             </div>
@@ -786,7 +786,7 @@ export function MirexAIModal({
               style={{ height: `${Math.min(40, pullDistance)}px` }}
             >
               <RotateCw className={`w-3.5 h-3.5 ${pullDistance >= 52 ? 'animate-spin' : ''}`} />
-              <span>{pullDistance >= 52 ? 'Release to reload Meta AI' : 'Pull down to refresh'}</span>
+              <span>{pullDistance >= 52 ? 'Release to reload Mirex AI' : 'Pull down to refresh'}</span>
             </div>
           )}
           {messages.map((m) => {
@@ -1104,10 +1104,10 @@ export function MirexAIModal({
             onChange={(e) => setInput(e.target.value)}
             placeholder={
               pendingImage
-                ? 'Ask Meta AI about this photo...'
+                ? 'Ask Mirex AI about this photo...'
                 : listening
                   ? 'Listening...'
-                  : 'Ask Meta AI anything...'
+                  : 'Ask Mirex AI anything...'
             }
             className="flex-1 min-w-0 h-11 px-4 rounded-full bg-[#F0F2F5] dark:bg-[#202C33] text-sm text-[#111B21] dark:text-[#E9EDEF] placeholder:text-[#667781] dark:placeholder:text-[#8696A0] focus:outline-none focus:ring-2 focus:ring-[#0082FB]/45"
           />
@@ -1117,7 +1117,7 @@ export function MirexAIModal({
               type="button"
               onClick={toggleVoiceDictation}
               aria-label={listening ? 'Stop voice input' : 'Voice input'}
-              title={listening ? 'Stop listening' : 'Speak to Meta AI'}
+              title={listening ? 'Stop listening' : 'Speak to Mirex AI'}
               className={`w-10 h-10 rounded-full flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
                 listening
                   ? 'bg-rose-500 text-white animate-pulse'
@@ -1142,7 +1142,7 @@ export function MirexAIModal({
             <button
               type="submit"
               disabled={!input.trim() && !pendingImage}
-              aria-label="Send to Meta AI"
+              aria-label="Send to Mirex AI"
               className="w-11 h-11 rounded-full bg-gradient-to-tr from-[#0064E0] to-[#00A3FF] text-white flex items-center justify-center shadow-sm hover:brightness-95 disabled:opacity-45 cursor-pointer shrink-0"
             >
               <Send className="w-5 h-5" />
@@ -1154,7 +1154,7 @@ export function MirexAIModal({
         <div className="px-3 py-1.5 bg-[#F7F8FA] dark:bg-[#0E181E] border-t border-black/5 dark:border-white/5 flex items-center justify-center gap-1.5 shrink-0">
           <span className="w-1.5 h-1.5 rounded-full bg-[#00C853]" />
           <span className="text-[11px] font-medium text-[#54656F] dark:text-[#8696A0]">
-            Powered by Meta AI — You are chatting inside Mirex
+            Powered by Mirex AI — You are chatting inside Mirex
           </span>
         </div>
       </div>

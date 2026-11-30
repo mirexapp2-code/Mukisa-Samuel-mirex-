@@ -494,7 +494,7 @@ function MirexApp() {
     setMirexAiPrompt(initialPrompt);
     setMirexAiOpen(true);
     try {
-      window.history.pushState({ mirexMetaAi: true }, '');
+      window.history.pushState({ mirexAi: true }, '');
     } catch {
       // Ignore history errors in restricted frames
     }
@@ -1124,8 +1124,8 @@ function MirexApp() {
           <button
             type="button"
             onClick={() => openMirexAI()}
-            title="Ask Meta AI"
-            aria-label="Ask Meta AI"
+            title="Ask Mirex AI"
+            aria-label="Ask Mirex AI"
             className="w-12 h-11 rounded-2xl flex items-center justify-center hover:bg-[#0064E0]/10 dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
             <span className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#0064E0] via-[#00A3FF] to-[#7C3AED] p-[2.5px] flex items-center justify-center">
@@ -1407,7 +1407,7 @@ function MirexApp() {
                   className="flex items-center justify-center gap-2 h-11 rounded-xl bg-[#EEF6FF] dark:bg-[#132538] text-[#0064E0] dark:text-[#38BDF8] text-xs font-semibold hover:bg-[#DCEEFF] dark:hover:bg-[#1A3550] transition-colors cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4 text-[#0064E0] dark:text-[#38BDF8]" />
-                  Ask Meta AI
+                  Ask Mirex AI
                 </button>
                 <button
                   type="button"

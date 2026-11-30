@@ -506,8 +506,8 @@ export function ChatListPane({
             <button
               type="button"
               onClick={() => onOpenMirexAI()}
-              aria-label="Open Meta AI"
-              title="Meta AI"
+              aria-label="Open Mirex AI"
+              title="Mirex AI"
               className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#0064E0] via-[#00A3FF] to-[#7C3AED] p-[2.5px] flex items-center justify-center shadow-xs hover:scale-105 active:scale-95 transition-transform cursor-pointer shrink-0"
             >
               <span className="w-full h-full rounded-full bg-white dark:bg-[#111B21] flex items-center justify-center">
@@ -676,15 +676,15 @@ export function ChatListPane({
         </header>
       )}
 
-      {/* Search Bar: Rounded grey bar "Ask Meta AI or Search" */}
+      {/* Search Bar: Rounded grey bar "Ask Mirex AI or Search" */}
       {!showArchived && !showStarredView && (
         <div className="px-4 pb-2 pt-0.5 bg-white dark:bg-[#111B21] shrink-0 space-y-2">
           <div className="relative flex items-center bg-[#F0F2F5] dark:bg-[#202C33] rounded-full h-11 px-3.5 gap-2.5">
             <button
               type="button"
               onClick={() => onOpenMirexAI(trimmedQuery || undefined)}
-              aria-label="Open Meta AI"
-              title="Ask Meta AI"
+              aria-label="Open Mirex AI"
+              title="Ask Mirex AI"
               className="w-6 h-6 rounded-full bg-gradient-to-tr from-[#0064E0] via-[#00A3FF] to-[#7C3AED] p-[2px] shrink-0 cursor-pointer hover:scale-105 transition-transform"
             >
               <span className="w-full h-full rounded-full bg-[#F0F2F5] dark:bg-[#202C33] flex items-center justify-center">
@@ -710,8 +710,8 @@ export function ChatListPane({
                   onOpenMirexAI(trimmedQuery.replace(/^[?@]\s*/, ''));
                 }
               }}
-              aria-label="Ask Meta AI or Search"
-              placeholder="Ask Meta AI or Search"
+              aria-label="Ask Mirex AI or Search"
+              placeholder="Ask Mirex AI or Search"
               className="flex-1 min-w-0 bg-transparent text-[15px] text-[#111B21] dark:text-[#E9EDEF] placeholder:text-[#667781] dark:placeholder:text-[#8696A0] focus:outline-none"
             />
             {searchQuery && (
@@ -767,7 +767,7 @@ export function ChatListPane({
               <div className="flex items-center gap-2.5 min-w-0">
                 <Sparkles className="w-4 h-4 text-[#0064E0] dark:text-[#38BDF8] shrink-0" />
                 <span className="text-sm font-medium text-[#111B21] dark:text-[#E9EDEF] truncate">
-                  Ask Meta AI: &ldquo;{trimmedQuery}&rdquo;
+                  Ask Mirex AI: &ldquo;{trimmedQuery}&rdquo;
                 </span>
               </div>
               <span className="text-xs font-semibold text-[#0064E0] dark:text-[#38BDF8] shrink-0">
@@ -906,13 +906,12 @@ export function ChatListPane({
           </button>
         )}
 
-        {/* Pinned Top "Ask Meta AI" Row — Auto-opens inside Mirex */}
+        {/* Pinned Top "Ask Mirex AI" Row — Auto-opens inside Mirex */}
         {!showArchived &&
           !showStarredView &&
           (!trimmedQuery ||
-            'meta ai'.includes(lowerQuery) ||
             'mirex ai'.includes(lowerQuery) ||
-            'ask meta ai'.includes(lowerQuery) ||
+            'ask mirex ai'.includes(lowerQuery) ||
             'ai'.includes(lowerQuery)) && (
             <button
               type="button"
@@ -934,10 +933,10 @@ export function ChatListPane({
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 min-w-0">
                     <span className="font-bold text-[16px] text-[#111B21] dark:text-[#E9EDEF] truncate">
-                      Ask Meta AI
+                      Ask Mirex AI
                     </span>
                     <BadgeCheck
-                      aria-label="Meta AI Inside Mirex"
+                      aria-label="Mirex AI Inside Mirex"
                       className="w-4 h-4 text-[#0064E0] dark:text-[#38BDF8] shrink-0"
                     />
                   </div>
@@ -948,7 +947,7 @@ export function ChatListPane({
                 <p className="text-[14px] text-[#667781] dark:text-[#8696A0] truncate mt-0.5">
                   {lastAiPreview
                     ? lastAiPreview.text
-                    : 'Tap to open Meta AI instantly inside Mirex'}
+                    : 'Tap to open Mirex AI instantly inside Mirex'}
                 </p>
               </div>
             </button>
@@ -1534,13 +1533,13 @@ export function ChatListPane({
         </div>
       )}
 
-      {/* Floating Meta AI Circle + Green + Button Bottom-Right */}
+      {/* Floating Mirex AI Circle + Green + Button Bottom-Right */}
       <div className="absolute bottom-4 right-4 z-10 flex flex-col items-center gap-3">
         <button
           type="button"
           onClick={() => onOpenMirexAI()}
-          aria-label="Ask Meta AI"
-          title="Ask Meta AI"
+          aria-label="Ask Mirex AI"
+          title="Ask Mirex AI"
           className="w-11 h-11 rounded-2xl bg-white dark:bg-[#233138] border border-black/8 dark:border-white/10 shadow-md flex items-center justify-center hover:scale-105 active:scale-95 transition-transform cursor-pointer"
         >
           <span className="w-7 h-7 rounded-full bg-gradient-to-tr from-[#0064E0] via-[#00A3FF] to-[#7C3AED] p-[2.5px] flex items-center justify-center">
