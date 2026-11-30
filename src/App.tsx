@@ -525,6 +525,7 @@ function MirexApp() {
             officialGroups={groupsAndProm.officialGroups}
             communityGroups={groupsAndProm.communityGroups}
             conversations={store.conversations}
+            messagesByConv={store.messagesByConv}
             onJoinDiscoverableGroup={handleJoinDiscoverableGroup}
             onCreateCommunityGroup={handleCreateCommunityGroup}
             onCreateStatus={store.createStatus}
@@ -631,6 +632,10 @@ function MirexApp() {
           <MediaHubView
             onOpenProfile={() => setOverlayView('profile')}
             onOpenMirexAI={(prompt) => openMirexAI(prompt)}
+            officialGroups={groupsAndProm.officialGroups}
+            conversations={store.conversations}
+            messagesByConv={store.messagesByConv}
+            onJoinDiscoverableGroup={handleJoinDiscoverableGroup}
           />
         );
       case 'worldroom':

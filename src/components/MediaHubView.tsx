@@ -18,9 +18,22 @@ import {
   Zap,
 } from 'lucide-react';
 
+import type { Conversation, DiscoverableGroup, Message } from '../types/mirex';
+import {
+  findTeamGroupByTitle,
+  PINNED_OFFICIAL_TEAM_IDS,
+  TEAM_CHAT_GROUPS,
+} from '../data/footballData';
+import { Avatar } from './Avatar';
+import { TeamLogoAvatar } from './TeamLogoAvatar';
+
 interface MediaHubViewProps {
   onOpenProfile: () => void;
   onOpenMirexAI: (prompt?: string) => void;
+  officialGroups?: DiscoverableGroup[];
+  conversations?: Conversation[];
+  messagesByConv?: Record<string, Message[]>;
+  onJoinDiscoverableGroup?: (group: DiscoverableGroup) => Promise<void>;
 }
 
 interface MediaItem {
@@ -160,7 +173,38 @@ const SAMPLE_MEDIA_ITEMS: MediaItem[] = [
 export const MediaHubView: React.FC<MediaHubViewProps> = ({
   onOpenProfile,
   onOpenMirexAI,
+  officialGroups = [],
+  messagesByConv = {},
+  onJoinDiscoverableGroup,
 }) => {
+  const pinnedTeams = PINNED_OFFICIAL_TEAM_IDS.map((tid) => {
+    const team = TEAM_CHAT_GROUPS.find((t) => t.id === tid)!;
+    const disc =
+      officialGroups.find((g) => g.teamId === tid) ||
+      ({
+        id: `official_${team.id}`,
+        conversationId: `official_${team.id}`,
+        title: team.name,
+        description: team.description,
+        photoUrl: '',
+        category: 'official',
+        groupKind: team.kind === 'empire' ? 'empire' : 'football',
+        teamId: team.id,
+        creatorId: 'mirex_official',
+        creatorName: 'Mirex Founder',
+        memberIds: [],
+        createdAt: 0,
+        updatedAt: 0,
+      } satisfies DiscoverableGroup);
+    const groupMsgs = messagesByConv[disc.conversationId] || [];
+    const videos = groupMsgs.filter(
+      (m) =>
+        !m.deletedForEveryone &&
+        (m.text.startsWith('__VIDEO__:') ||
+          (m.mediaUrl && m.mediaUrl.startsWith('data:video/')))
+    );
+    return { team, disc, videos };
+  });
   const [activePlatform, setActivePlatform] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [earningsBalance, setEarningsBalance] = useState<number>(12.50);
@@ -299,6 +343,78 @@ export const MediaHubView: React.FC<MediaHubViewProps> = ({
 
       {/* Main Content Area */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Video Feed — Official 7 Groups FIRST */}
+        <div className="bg-white dark:bg-[#202C33] rounded-2xl p-4 shadow-sm border border-[#00A884]/25 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-extrabold uppercase tracking-wider text-[#008069] dark:text-[#25D366] flex items-center gap-1.5">
+                <Video className="w-4 h-4" />
+                <span>Video Feed · Official Groups First</span>
+              </h2>
+              <p className="text-[11px] text-[#54656F] dark:text-[#8696A0]">
+                Arsenal, Man United, Liverpool &amp; Empire Official Groups
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {pinnedTeams.map(({ team, disc, videos }) => {
+              const latestVid = videos[videos.length - 1];
+              const matchedTeam = findTeamGroupByTitle(team.name) || team;
+              return (
+                <div
+                  key={disc.id}
+                  className="p-3 rounded-xl bg-[#F0F2F5] dark:bg-[#111B21] border border-black/5 dark:border-white/5 flex flex-col justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {matchedTeam ? (
+                      <TeamLogoAvatar team={matchedTeam} size="sm" />
+                    ) : (
+                      <Avatar name={disc.title} photoUrl={disc.photoUrl} isGroup size="sm" />
+                    )}
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
+                        {disc.title}
+                      </p>
+                      <p className="text-[10.5px] text-[#54656F] dark:text-[#8696A0] truncate">
+                        {videos.length > 0
+                          ? `${videos.length} group video${videos.length > 1 ? 's' : ''}`
+                          : `${disc.memberIds.length} members · Video Feed`}
+                      </p>
+                    </div>
+                  </div>
+                  {latestVid?.mediaUrl && (
+                    <video
+                      controls
+                      src={latestVid.mediaUrl}
+                      className="w-full max-h-28 rounded-lg bg-black"
+                    />
+                  )}
+                  <div className="flex items-center gap-1.5">
+                    {onJoinDiscoverableGroup && (
+                      <button
+                        type="button"
+                        onClick={() => void onJoinDiscoverableGroup(disc)}
+                        className="flex-1 py-1.5 rounded-lg bg-[#25D366] text-[#053322] text-[11px] font-bold hover:brightness-95 cursor-pointer"
+                      >
+                        {disc.memberIds.length > 0 ? 'Open Group' : 'Join & Watch'}
+                      </button>
+                    )}
+                    <a
+                      href={`https://www.youtube.com/results?search_query=${encodeURIComponent(`${disc.title} highlights`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#202C33] text-[11px] font-semibold text-[#111B21] dark:text-[#E9EDEF] hover:bg-red-600 hover:text-white transition-colors"
+                    >
+                      YouTube
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Direct App Launch Grid */}
         <div className="bg-white dark:bg-[#202C33] rounded-2xl p-4 shadow-sm border border-black/5 dark:border-white/5">
           <h2 className="text-xs font-bold uppercase tracking-wider text-[#54656F] dark:text-[#8696A0] mb-3">

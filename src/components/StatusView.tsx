@@ -15,6 +15,7 @@ import {
   MessageSquare,
   MoreVertical,
   Pencil,
+  Play,
   Plus,
   Search,
   Send,
@@ -22,6 +23,7 @@ import {
   ShieldCheck,
   Trash2,
   Users,
+  Video,
   X,
 } from 'lucide-react';
 import {
@@ -29,17 +31,24 @@ import {
   formatChatTime,
   formatRelativeStatusTime,
 } from '../lib/mediaUtils';
+import {
+  findTeamGroupByTitle,
+  PINNED_OFFICIAL_TEAM_IDS,
+  TEAM_CHAT_GROUPS,
+} from '../data/footballData';
 import type {
   Channel,
   ChannelPost,
   Contact,
   Conversation,
   DiscoverableGroup,
+  Message,
   PhotoItem,
   StatusUpdate,
   UserPublic,
 } from '../types/mirex';
 import { Avatar } from './Avatar';
+import { TeamLogoAvatar } from './TeamLogoAvatar';
 
 interface StatusViewProps {
   statuses: StatusUpdate[];
@@ -54,6 +63,7 @@ interface StatusViewProps {
   officialGroups?: DiscoverableGroup[];
   communityGroups?: DiscoverableGroup[];
   conversations?: Conversation[];
+  messagesByConv?: Record<string, Message[]>;
   onJoinDiscoverableGroup?: (group: DiscoverableGroup) => Promise<void>;
   onCreateCommunityGroup?: (input: {
     title: string;
@@ -104,6 +114,7 @@ export function StatusView({
   officialGroups = [],
   communityGroups = [],
   conversations = [],
+  messagesByConv = {},
   onJoinDiscoverableGroup,
   onCreateCommunityGroup,
   onCreateStatus,
@@ -135,7 +146,7 @@ export function StatusView({
   const [newGroupLogo, setNewGroupLogo] = useState('');
   const [creatingGroup, setCreatingGroup] = useState(false);
   const [joiningGroupId, setJoiningGroupId] = useState<string | null>(null);
-  const [groupCategoryTab, setGroupCategoryTab] = useState<'official' | 'community'>('official');
+  const [showMoreClubs, setShowMoreClubs] = useState(false);
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showViewed, setShowViewed] = useState(false);
@@ -212,15 +223,60 @@ export function StatusView({
     [channels, lowerQ]
   );
 
+  const pinnedIdSet = useMemo(
+    () => new Set<string>(PINNED_OFFICIAL_TEAM_IDS.map((tid) => `official_${tid}`)),
+    []
+  );
+
+  const baseOfficialGroups = useMemo<DiscoverableGroup[]>(() => {
+    if (officialGroups.length > 0) return officialGroups;
+    return TEAM_CHAT_GROUPS.map((team) => ({
+      id: `official_${team.id}`,
+      conversationId: `official_${team.id}`,
+      title: team.name,
+      description: team.description,
+      photoUrl: '',
+      category: 'official',
+      groupKind: team.kind === 'empire' ? 'empire' : 'football',
+      teamId: team.id,
+      creatorId: 'mirex_official',
+      creatorName: 'Mirex Founder',
+      memberIds: [],
+      createdAt: 0,
+      updatedAt: 0,
+    }));
+  }, [officialGroups]);
+
   const filteredOfficialGroups = useMemo(
     () =>
-      officialGroups.filter(
+      baseOfficialGroups.filter(
         (g) =>
           !lowerQ ||
           g.title.toLowerCase().includes(lowerQ) ||
           g.description.toLowerCase().includes(lowerQ)
       ),
-    [officialGroups, lowerQ]
+    [baseOfficialGroups, lowerQ]
+  );
+
+  const pinnedFootballGroups = useMemo(
+    () =>
+      filteredOfficialGroups.filter(
+        (g) => pinnedIdSet.has(g.id) && g.groupKind !== 'empire'
+      ),
+    [filteredOfficialGroups, pinnedIdSet]
+  );
+
+  const pinnedEmpireGroups = useMemo(
+    () =>
+      filteredOfficialGroups.filter(
+        (g) => pinnedIdSet.has(g.id) && g.groupKind === 'empire'
+      ),
+    [filteredOfficialGroups, pinnedIdSet]
+  );
+
+  const otherOfficialGroups = useMemo(
+    () => filteredOfficialGroups.filter((g) => !pinnedIdSet.has(g.id)),
+    [filteredOfficialGroups, pinnedIdSet]
   );
 
   const filteredCommunityGroups = useMemo(
@@ -238,6 +294,90 @@ export function StatusView({
     () => new Set(conversations.filter((c) => c.type === 'group').map((c) => c.id)),
     [conversations]
   );
+
+  const videoFeedEntries = useMemo(() => {
+    const pinnedSeven = [...pinnedFootballGroups, ...pinnedEmpireGroups];
+    const items: Array<{
+      id: string;
+      group: DiscoverableGroup;
+      isPinnedOfficial: boolean;
+      videoTitle: string;
+      mediaUrl: string;
+      senderName: string;
+      createdAt: number;
+    }> = [];
+
+    pinnedSeven.forEach((grp) => {
+      const msgs = messagesByConv[grp.conversationId] || [];
+      const vids = msgs.filter(
+        (m) =>
+          !m.deletedForEveryone &&
+          (m.text.startsWith('__VIDEO__:') ||
+            (m.mediaUrl && m.mediaUrl.startsWith('data:video/')))
+      );
+      if (vids.length > 0) {
+        vids
+          .slice()
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .forEach((m) => {
+            const label = m.text.startsWith('__VIDEO__:')
+              ? m.text.slice('__VIDEO__:'.length).split('|')[0]
+              : 'Video clip';
+            items.push({
+              id: m.id,
+              group: grp,
+              isPinnedOfficial: true,
+              videoTitle: label,
+              mediaUrl: m.mediaUrl,
+              senderName: m.senderName,
+              createdAt: m.createdAt,
+            });
+          });
+      }
+    });
+
+    const pinnedConvSet = new Set(pinnedSeven.map((g) => g.conversationId));
+    conversations
+      .filter((c) => c.type === 'group' && !pinnedConvSet.has(c.id))
+      .forEach((c) => {
+        const msgs = messagesByConv[c.id] || [];
+        msgs
+          .filter(
+            (m) =>
+              !m.deletedForEveryone &&
+              (m.text.startsWith('__VIDEO__:') ||
+                (m.mediaUrl && m.mediaUrl.startsWith('data:video/')))
+          )
+          .forEach((m) => {
+            const label = m.text.startsWith('__VIDEO__:')
+              ? m.text.slice('__VIDEO__:'.length).split('|')[0]
+              : 'Video clip';
+            items.push({
+              id: m.id,
+              group: {
+                id: c.id,
+                conversationId: c.id,
+                title: c.title,
+                description: c.description || '',
+                photoUrl: c.photoUrl || '',
+                category: 'community',
+                groupKind: 'community',
+                creatorId: c.creatorId,
+                memberIds: c.participantIds,
+                createdAt: c.createdAt,
+                updatedAt: c.updatedAt,
+              },
+              isPinnedOfficial: false,
+              videoTitle: label,
+              mediaUrl: m.mediaUrl,
+              senderName: m.senderName,
+              createdAt: m.createdAt,
+            });
+          });
+      });
+
+    return items;
+  }, [conversations, messagesByConv, pinnedEmpireGroups, pinnedFootballGroups]);
 
   const orderedForViewer = useMemo(
     () => [...myStatuses, ...recentUpdates, ...viewedUpdates],
@@ -720,156 +860,174 @@ export function StatusView({
         )}
 
         {/* Groups to Join — Directly Under Status */}
-        <div className="mt-3 pt-3 border-t border-black/6 dark:border-white/8">
-          <div className="px-4 pb-2 flex items-center justify-between gap-2">
+        <div className="mt-3 pt-3 border-t border-black/6 dark:border-white/8 space-y-4">
+          <div className="px-4 flex items-center justify-between gap-2">
             <div>
               <h2 className="font-bold text-[18px] text-[#111B21] dark:text-[#E9EDEF] flex items-center gap-1.5">
                 <Users className="w-4 h-4 text-[#00A884]" />
-                <span>Groups to Join</span>
+                <span>Official Groups</span>
               </h2>
               <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
-                Official football &amp; Empire clubs + user Community groups
+                Legalized by Founder — Pinned Official Football &amp; Empire Groups
               </p>
             </div>
-            {onCreateCommunityGroup && (
-              <button
-                type="button"
-                onClick={() => setShowCreateGroupModal(true)}
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#25D366] text-[#053322] text-xs font-bold hover:brightness-95 cursor-pointer shrink-0"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create Group
-              </button>
-            )}
+            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#D8FDD2] dark:bg-[#0A332C] text-[#008069] dark:text-[#25D366] text-[10px] font-extrabold uppercase shrink-0">
+              <ShieldCheck className="w-3 h-3" />
+              Official
+            </span>
           </div>
 
-          <div className="px-4 pb-2.5 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setGroupCategoryTab('official')}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                groupCategoryTab === 'official'
-                  ? 'bg-[#D8FDD2] dark:bg-[#0A332C] text-[#008069] dark:text-[#25D366]'
-                  : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#8696A0]'
-              }`}
-            >
-              Official Groups ({filteredOfficialGroups.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => setGroupCategoryTab('community')}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors cursor-pointer ${
-                groupCategoryTab === 'community'
-                  ? 'bg-[#D8FDD2] dark:bg-[#0A332C] text-[#008069] dark:text-[#25D366]'
-                  : 'bg-[#F0F2F5] dark:bg-[#202C33] text-[#54656F] dark:text-[#8696A0]'
-              }`}
-            >
-              Community Groups ({filteredCommunityGroups.length})
-            </button>
-          </div>
-
-          {groupCategoryTab === 'official' ? (
-            <div className="space-y-1">
-              <div className="px-4 py-1 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#008069] dark:text-[#25D366]">
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span>Official Groups - Legalized by Founder</span>
-              </div>
-              {filteredOfficialGroups.map((group) => {
-                const isJoined =
-                  group.memberIds.includes(currentUid) ||
-                  joinedConvIdSet.has(group.conversationId);
-                const memberCount = group.memberIds.length;
-                return (
-                  <div
-                    key={group.id}
-                    className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
-                  >
-                    <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <Avatar
-                        name={group.title}
-                        photoUrl={group.photoUrl}
-                        isGroup
-                        size="md"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 min-w-0">
-                          <p className="font-semibold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
-                            {group.title}
-                          </p>
-                          {group.groupKind === 'empire' && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9px] font-extrabold uppercase shrink-0">
-                              Empire
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
-                          {group.description}
-                        </p>
-                        <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
-                          {memberCount} {memberCount === 1 ? 'member' : 'members'}
-                        </p>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={joiningGroupId === group.id}
-                      onClick={async () => {
-                        if (!onJoinDiscoverableGroup) return;
-                        setJoiningGroupId(group.id);
-                        try {
-                          await onJoinDiscoverableGroup(group);
-                        } finally {
-                          setJoiningGroupId(null);
-                        }
-                      }}
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
-                        isJoined
-                          ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
-                          : 'bg-[#25D366] text-[#053322] hover:brightness-95'
-                      }`}
-                    >
-                      {joiningGroupId === group.id
-                        ? 'Opening...'
-                        : isJoined
-                          ? 'Joined - Open Chat'
-                          : 'JOIN'}
-                    </button>
-                  </div>
-                );
-              })}
+          {/* 1. FOOTBALL OFFICIAL GROUPS (Pinned at Top) */}
+          <div className="space-y-1">
+            <div className="px-4 py-1 flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-[#008069] dark:text-[#25D366]">
+              <span>⚽ Football Official Groups</span>
             </div>
-          ) : (
-            <div className="space-y-1">
-              <div className="px-4 py-1 flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-[#667781] dark:text-[#8696A0]">
-                <span>Community Groups</span>
-                {onCreateCommunityGroup && (
+            {pinnedFootballGroups.map((group) => {
+              const matchedTeam =
+                TEAM_CHAT_GROUPS.find((t) => t.id === group.teamId) ||
+                findTeamGroupByTitle(group.title);
+              const isJoined =
+                group.memberIds.includes(currentUid) ||
+                joinedConvIdSet.has(group.conversationId);
+              const memberCount = group.memberIds.length;
+              return (
+                <div
+                  key={group.id}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {matchedTeam ? (
+                      <TeamLogoAvatar team={matchedTeam} size="md" />
+                    ) : (
+                      <Avatar name={group.title} photoUrl={group.photoUrl} isGroup size="md" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
+                        {group.title}
+                      </p>
+                      <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
+                        {group.description}
+                      </p>
+                      <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
+                        {memberCount} {memberCount === 1 ? 'member' : 'members'}
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    onClick={() => setShowCreateGroupModal(true)}
-                    className="text-[#008069] dark:text-[#25D366] hover:underline normal-case font-bold cursor-pointer"
+                    disabled={joiningGroupId === group.id}
+                    onClick={async () => {
+                      if (!onJoinDiscoverableGroup) return;
+                      setJoiningGroupId(group.id);
+                      try {
+                        await onJoinDiscoverableGroup(group);
+                      } finally {
+                        setJoiningGroupId(null);
+                      }
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                      isJoined
+                        ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
+                        : 'bg-[#25D366] text-[#053322] hover:brightness-95'
+                    }`}
                   >
-                    + New Group
+                    {joiningGroupId === group.id
+                      ? 'Opening...'
+                      : isJoined
+                        ? 'Joined - Open Chat'
+                        : 'Join'}
                   </button>
-                )}
-              </div>
-              {filteredCommunityGroups.length === 0 ? (
-                <div className="mx-4 my-2 p-4 rounded-2xl bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/6 dark:border-white/10 text-center space-y-2">
-                  <p className="text-xs text-[#667781] dark:text-[#8696A0]">
-                    No community groups created yet. Be the first to create a public group!
-                  </p>
-                  {onCreateCommunityGroup && (
-                    <button
-                      type="button"
-                      onClick={() => setShowCreateGroupModal(true)}
-                      className="px-3.5 py-1.5 rounded-full bg-[#25D366] text-[#053322] text-xs font-bold cursor-pointer"
-                    >
-                      Create Community Group
-                    </button>
-                  )}
                 </div>
-              ) : (
-                filteredCommunityGroups.map((group) => {
+              );
+            })}
+          </div>
+
+          {/* 2. EMPIRE OFFICIAL GROUPS (Pinned at Top) */}
+          <div className="space-y-1">
+            <div className="px-4 py-1 flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+              <span>👑 Empire Official Groups</span>
+            </div>
+            {pinnedEmpireGroups.map((group) => {
+              const matchedTeam =
+                TEAM_CHAT_GROUPS.find((t) => t.id === group.teamId) ||
+                findTeamGroupByTitle(group.title);
+              const isJoined =
+                group.memberIds.includes(currentUid) ||
+                joinedConvIdSet.has(group.conversationId);
+              const memberCount = group.memberIds.length;
+              return (
+                <div
+                  key={group.id}
+                  className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    {matchedTeam ? (
+                      <TeamLogoAvatar team={matchedTeam} size="md" />
+                    ) : (
+                      <Avatar name={group.title} photoUrl={group.photoUrl} isGroup size="md" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="font-bold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
+                          {group.title}
+                        </p>
+                        <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[9px] font-extrabold uppercase shrink-0">
+                          Empire
+                        </span>
+                      </div>
+                      <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
+                        {group.description}
+                      </p>
+                      <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
+                        {memberCount} {memberCount === 1 ? 'member' : 'members'}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={joiningGroupId === group.id}
+                    onClick={async () => {
+                      if (!onJoinDiscoverableGroup) return;
+                      setJoiningGroupId(group.id);
+                      try {
+                        await onJoinDiscoverableGroup(group);
+                      } finally {
+                        setJoiningGroupId(null);
+                      }
+                    }}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                      isJoined
+                        ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
+                        : 'bg-[#25D366] text-[#053322] hover:brightness-95'
+                    }`}
+                  >
+                    {joiningGroupId === group.id
+                      ? 'Opening...'
+                      : isJoined
+                        ? 'Joined - Open Chat'
+                        : 'Join'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Other Official Clubs (collapsible below the 7 pinned Official Groups) */}
+          {otherOfficialGroups.length > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowMoreClubs((v) => !v)}
+                className="w-full px-4 py-2 flex items-center justify-between text-xs font-bold text-[#54656F] dark:text-[#8696A0] hover:bg-[#F5F6F6] dark:hover:bg-[#182229] cursor-pointer"
+              >
+                <span>More Official Football Clubs ({otherOfficialGroups.length})</span>
+                {showMoreClubs ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+              </button>
+              {showMoreClubs &&
+                otherOfficialGroups.map((group) => {
+                  const matchedTeam =
+                    TEAM_CHAT_GROUPS.find((t) => t.id === group.teamId) ||
+                    findTeamGroupByTitle(group.title);
                   const isJoined =
                     group.memberIds.includes(currentUid) ||
                     joinedConvIdSet.has(group.conversationId);
@@ -880,25 +1038,23 @@ export function StatusView({
                       className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
-                        <Avatar
-                          name={group.title}
-                          photoUrl={group.photoUrl}
-                          isGroup
-                          size="md"
-                        />
+                        {matchedTeam ? (
+                          <TeamLogoAvatar team={matchedTeam} size="md" />
+                        ) : (
+                          <Avatar name={group.title} photoUrl={group.photoUrl} isGroup size="md" />
+                        )}
                         <div className="min-w-0 flex-1">
                           <p className="font-semibold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
                             {group.title}
                           </p>
                           <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
-                            {group.description || 'Community group'}
+                            {group.description}
                           </p>
                           <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
                             {memberCount} {memberCount === 1 ? 'member' : 'members'}
                           </p>
                         </div>
                       </div>
-
                       <button
                         type="button"
                         disabled={joiningGroupId === group.id}
@@ -911,7 +1067,7 @@ export function StatusView({
                             setJoiningGroupId(null);
                           }
                         }}
-                        className={`px-3 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                        className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
                           isJoined
                             ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
                             : 'bg-[#25D366] text-[#053322] hover:brightness-95'
@@ -921,14 +1077,182 @@ export function StatusView({
                           ? 'Opening...'
                           : isJoined
                             ? 'Joined - Open Chat'
-                            : 'JOIN'}
+                            : 'Join'}
                       </button>
                     </div>
                   );
-                })
-              )}
+                })}
             </div>
           )}
+
+          {/* SEPARATE SECTION BELOW OFFICIAL GROUPS: Community Groups */}
+          <div className="pt-3 border-t border-black/6 dark:border-white/8 space-y-2">
+            <div className="px-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-bold text-[18px] text-[#111B21] dark:text-[#E9EDEF]">
+                  Community Groups
+                </h2>
+                <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                  Groups created by Mirex users ({filteredCommunityGroups.length})
+                </p>
+              </div>
+              {onCreateCommunityGroup && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreateGroupModal(true)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#25D366] text-[#053322] text-xs font-bold hover:brightness-95 cursor-pointer shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  Create Group
+                </button>
+              )}
+            </div>
+
+            {filteredCommunityGroups.length === 0 ? (
+              <div className="mx-4 my-1 p-3.5 rounded-2xl bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/6 dark:border-white/10 text-center space-y-2">
+                <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+                  No community groups yet. Create your own public group!
+                </p>
+              </div>
+            ) : (
+              filteredCommunityGroups.map((group) => {
+                const isJoined =
+                  group.memberIds.includes(currentUid) ||
+                  joinedConvIdSet.has(group.conversationId);
+                const memberCount = group.memberIds.length;
+                return (
+                  <div
+                    key={group.id}
+                    className="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-[#F5F6F6] dark:hover:bg-[#182229]"
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Avatar name={group.title} photoUrl={group.photoUrl} isGroup size="md" />
+                      <div className="min-w-0 flex-1">
+                        <p className="font-semibold text-[15px] text-[#111B21] dark:text-[#E9EDEF] truncate">
+                          {group.title}
+                        </p>
+                        <p className="text-[12px] text-[#667781] dark:text-[#8696A0] truncate">
+                          {group.description || 'Community group'}
+                        </p>
+                        <p className="text-[11px] font-semibold text-[#008069] dark:text-[#25D366] tabular-nums">
+                          {memberCount} {memberCount === 1 ? 'member' : 'members'}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={joiningGroupId === group.id}
+                      onClick={async () => {
+                        if (!onJoinDiscoverableGroup) return;
+                        setJoiningGroupId(group.id);
+                        try {
+                          await onJoinDiscoverableGroup(group);
+                        } finally {
+                          setJoiningGroupId(null);
+                        }
+                      }}
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-bold shrink-0 cursor-pointer transition-colors ${
+                        isJoined
+                          ? 'bg-[#F0F2F5] dark:bg-[#2A3942] text-[#008069] dark:text-[#25D366]'
+                          : 'bg-[#25D366] text-[#053322] hover:brightness-95'
+                      }`}
+                    >
+                      {joiningGroupId === group.id
+                        ? 'Opening...'
+                        : isJoined
+                          ? 'Joined - Open Chat'
+                          : 'Join'}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Video Feed — Official 7 Groups FIRST */}
+          <div className="pt-3 border-t border-black/6 dark:border-white/8 space-y-2.5">
+            <div className="px-4 flex items-center justify-between">
+              <div>
+                <h2 className="font-bold text-[18px] text-[#111B21] dark:text-[#E9EDEF] flex items-center gap-1.5">
+                  <Video className="w-4 h-4 text-[#00A884]" />
+                  <span>Video Feed</span>
+                </h2>
+                <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
+                  Official 7 Groups prioritized first
+                </p>
+              </div>
+            </div>
+
+            <div className="px-4 flex items-center gap-2.5 overflow-x-auto pb-1 no-scrollbar">
+              {[...pinnedFootballGroups, ...pinnedEmpireGroups].map((grp) => {
+                const matchedTeam =
+                  TEAM_CHAT_GROUPS.find((t) => t.id === grp.teamId) ||
+                  findTeamGroupByTitle(grp.title);
+                const groupVideos = videoFeedEntries.filter(
+                  (v) => v.group.conversationId === grp.conversationId
+                );
+                return (
+                  <button
+                    key={`vf_${grp.id}`}
+                    type="button"
+                    onClick={() => void onJoinDiscoverableGroup?.(grp)}
+                    className="w-36 shrink-0 rounded-2xl p-2.5 bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/8 dark:border-white/10 text-left hover:border-[#25D366]/60 transition-colors cursor-pointer space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      {matchedTeam ? (
+                        <TeamLogoAvatar team={matchedTeam} size="sm" />
+                      ) : (
+                        <Avatar name={grp.title} photoUrl={grp.photoUrl} isGroup size="sm" />
+                      )}
+                      <span className="w-6 h-6 rounded-full bg-[#25D366]/15 text-[#008069] dark:text-[#25D366] flex items-center justify-center shrink-0">
+                        <Play className="w-3 h-3 fill-current" />
+                      </span>
+                    </div>
+                    <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
+                      {grp.title}
+                    </p>
+                    <p className="text-[10.5px] text-[#667781] dark:text-[#8696A0] truncate">
+                      {groupVideos.length > 0
+                        ? `${groupVideos.length} video${groupVideos.length > 1 ? 's' : ''}`
+                        : 'Tap to post/watch'}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            {videoFeedEntries.length > 0 && (
+              <div className="px-4 space-y-2">
+                {videoFeedEntries.slice(0, 6).map((entry) => (
+                  <div
+                    key={entry.id}
+                    className="rounded-2xl overflow-hidden bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/8 dark:border-white/10"
+                  >
+                    {entry.mediaUrl ? (
+                      <video controls src={entry.mediaUrl} className="w-full max-h-56 bg-black" />
+                    ) : null}
+                    <div className="px-3 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
+                          {entry.group.title} · {entry.videoTitle}
+                        </p>
+                        <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate">
+                          Posted by {entry.senderName}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void onJoinDiscoverableGroup?.(entry.group)}
+                        className="px-2.5 py-1 rounded-full bg-[#25D366] text-[#053322] text-[11px] font-bold shrink-0 cursor-pointer"
+                      >
+                        Open
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Channels Section */}
@@ -1842,7 +2166,6 @@ export function StatusView({
                   setNewGroupName('');
                   setNewGroupDesc('');
                   setNewGroupLogo('');
-                  setGroupCategoryTab('community');
                   setShowCreateGroupModal(false);
                 } finally {
                   setCreatingGroup(false);

@@ -10,7 +10,7 @@ import {
   Timestamp,
   where,
 } from 'firebase/firestore';
-import { TEAM_CHAT_GROUPS } from '../data/footballData';
+import { PINNED_OFFICIAL_TEAM_IDS, TEAM_CHAT_GROUPS } from '../data/footballData';
 import { db, toMillis } from '../lib/firebase';
 import { safeId } from '../lib/mediaUtils';
 import type {
@@ -24,6 +24,10 @@ const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
 const LOCAL_GROUPS_KEY = 'mirex_local_discoverable_groups_v1';
 const LOCAL_CROWNS_KEY = 'mirex_local_prom_crowns_v1';
 const LOCAL_HISTORY_KEY = 'mirex_local_prom_history_v1';
+
+export const PINNED_OFFICIAL_GROUP_IDS: string[] = PINNED_OFFICIAL_TEAM_IDS.map(
+  (tid) => `official_${tid}`
+);
 
 export const OFFICIAL_GROUP_TEMPLATES: DiscoverableGroup[] = TEAM_CHAT_GROUPS.map((team) => ({
   id: `official_${team.id}`,
@@ -244,7 +248,23 @@ export function useGroupsAndProm({
 
     OFFICIAL_GROUP_TEMPLATES.forEach((tpl) => {
       const live = sourceMap[tpl.id];
-      byId.set(tpl.id, live ? { ...tpl, ...live } : tpl);
+      byId.set(
+        tpl.id,
+        live
+          ? {
+              ...tpl,
+              ...live,
+              // Lock exact founder-legalized identity so stale cloud records never rename or demote Official Groups
+              id: tpl.id,
+              conversationId: tpl.conversationId,
+              title: tpl.title,
+              category: 'official',
+              groupKind: tpl.groupKind,
+              teamId: tpl.teamId,
+              creatorId: 'mirex_official',
+            }
+          : tpl
+      );
     });
 
     Object.values(sourceMap).forEach((grp) => {
@@ -256,10 +276,17 @@ export function useGroupsAndProm({
     return Array.from(byId.values());
   }, [cloudGroups, isCloudMode, localGroups]);
 
-  const officialGroups = useMemo(
-    () => discoverableGroups.filter((g) => g.category === 'official'),
-    [discoverableGroups]
-  );
+  const officialGroups = useMemo(() => {
+    const rank = new Map<string, number>();
+    PINNED_OFFICIAL_GROUP_IDS.forEach((gid, idx) => rank.set(gid, idx));
+    return discoverableGroups
+      .filter((g) => g.category === 'official')
+      .sort((a, b) => {
+        const ra = rank.has(a.id) ? rank.get(a.id)! : 999;
+        const rb = rank.has(b.id) ? rank.get(b.id)! : 999;
+        return ra - rb;
+      });
+  }, [discoverableGroups]);
 
   const communityGroups = useMemo(
     () =>
