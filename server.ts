@@ -255,6 +255,141 @@ async function enforceFootballAiSpacing(): Promise<void> {
 
 async function startServer() {
   const app = express();
+  const TV_UPLOADS_DIR = path.resolve(__dirname, 'uploads', 'tv_videos');
+  fs.mkdirSync(TV_UPLOADS_DIR, { recursive: true });
+
+  const TV_MIME_TO_EXT: Record<string, string> = {
+    'video/mp4': 'mp4',
+    'video/webm': 'webm',
+    'video/quicktime': 'mov',
+    'video/ogg': 'ogv',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/png': 'png',
+    'image/webp': 'webp',
+  };
+
+  const TV_EXT_TO_MIME: Record<string, string> = {
+    mp4: 'video/mp4',
+    webm: 'video/webm',
+    mov: 'video/quicktime',
+    ogv: 'video/ogg',
+    jpg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+  };
+
+  app.post(
+    '/api/tv/upload-video',
+    express.raw({
+      type: ['video/*', 'image/*', 'application/octet-stream'],
+      limit: '45mb',
+    }),
+    async (req: Request, res: Response) => {
+      const mime = String(req.headers['content-type'] || '')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const ext = TV_MIME_TO_EXT[mime];
+      if (!ext) {
+        res.status(415).json({
+          error: 'Unsupported media format. Upload MP4, WebM, MOV, JPG, PNG, or WebP.',
+        });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Empty media upload body.' });
+        return;
+      }
+      if (req.body.length > 45 * 1024 * 1024) {
+        res.status(413).json({ error: 'Media exceeds 45 MB limit.' });
+        return;
+      }
+
+      const filename = `${crypto.randomUUID()}.${ext}`;
+      const targetPath = path.resolve(TV_UPLOADS_DIR, filename);
+      if (!targetPath.startsWith(TV_UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload path.' });
+        return;
+      }
+
+      try {
+        await fs.promises.writeFile(targetPath, req.body);
+        res.json({
+          url: `/uploads/tv_videos/${filename}`,
+          sizeBytes: req.body.length,
+          mimeType: mime,
+        });
+      } catch {
+        res.status(500).json({ error: 'Failed to store uploaded video on server.' });
+      }
+    }
+  );
+
+  app.get('/uploads/tv_videos/:filename', async (req: Request, res: Response) => {
+    const rawName = String(req.params.filename || '').trim();
+    const match = /^([a-f0-9-]+)\.(mp4|webm|mov|ogv|jpg|png|webp)$/i.exec(rawName);
+    if (!match) {
+      res.status(400).json({ error: 'Invalid media filename.' });
+      return;
+    }
+
+    const targetPath = path.resolve(TV_UPLOADS_DIR, rawName);
+    if (!targetPath.startsWith(TV_UPLOADS_DIR + path.sep)) {
+      res.status(400).json({ error: 'Invalid media path.' });
+      return;
+    }
+
+    try {
+      const stat = await fs.promises.stat(targetPath);
+      if (!stat.isFile()) {
+        res.status(404).end();
+        return;
+      }
+      const ext = match[2].toLowerCase();
+      const contentType = TV_EXT_TO_MIME[ext] || 'application/octet-stream';
+      const totalSize = stat.size;
+      const rangeHeader = req.headers.range;
+
+      if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
+        const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
+        const start = startStr ? Math.min(Number(startStr), totalSize - 1) : 0;
+        const end = endStr
+          ? Math.min(Number(endStr), totalSize - 1)
+          : Math.min(start + 2 * 1024 * 1024 - 1, totalSize - 1);
+        if (Number.isNaN(start) || Number.isNaN(end) || start > end || start < 0) {
+          res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
+          return;
+        }
+        const chunkSize = end - start + 1;
+        res.writeHead(206, {
+          'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': chunkSize,
+          'Content-Type': contentType,
+          'Cache-Control': 'public, max-age=86400',
+        });
+        fs.createReadStream(targetPath, { start, end }).pipe(res);
+        return;
+      }
+
+      res.writeHead(200, {
+        'Accept-Ranges': 'bytes',
+        'Content-Length': totalSize,
+        'Content-Type': contentType,
+        'Cache-Control': 'public, max-age=86400',
+      });
+      fs.createReadStream(targetPath).pipe(res);
+    } catch {
+      res.status(404).json({ error: 'Media file not found.' });
+    }
+  });
+
+  // Server fallback if Web Share Target POST arrives before service worker registration
+  app.post('/share-target', (_req: Request, res: Response) => {
+    res.redirect(303, '/?share-target=1');
+  });
+
   app.use(express.json({ limit: '8mb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -1472,7 +1607,8 @@ async function startServer() {
     });
   });
 
-  // Real Mobile Money Payment Routes (MTN MoMo / Airtel Money / Flutterwave Uganda - 5,000 UGX)
+  // Real Mobile Money Payment Routes (MTN MoMo / Airtel Money / Flutterwave Uganda - 500 / 5,000 / 10,000 UGX)
+  const ALLOWED_MOMO_AMOUNTS_UGX = new Set([500, 5000, 10000]);
   const MOMO_PENDING_REFS = new Map<
     string,
     {
@@ -1491,11 +1627,16 @@ async function startServer() {
       uid?: string;
       displayName?: string;
       purpose?: string;
+      amountUgx?: number;
     };
 
     const provider = body?.provider === 'airtel' ? 'airtel' : 'mtn';
     const rawPhone = typeof body?.phone === 'string' ? body.phone.replace(/[^\d+]/g, '') : '';
     const uid = typeof body?.uid === 'string' ? body.uid.trim() : '';
+    const requestedAmount =
+      typeof body?.amountUgx === 'number' && Number.isFinite(body.amountUgx)
+        ? Math.round(body.amountUgx)
+        : 5000;
     const purposeLabel =
       typeof body?.purpose === 'string' && body.purpose.trim()
         ? body.purpose.trim().slice(0, 60)
@@ -1503,6 +1644,12 @@ async function startServer() {
 
     if (!uid) {
       res.status(401).json({ error: 'Please sign in before completing Mobile Money payment.' });
+      return;
+    }
+    if (!ALLOWED_MOMO_AMOUNTS_UGX.has(requestedAmount)) {
+      res.status(400).json({
+        error: 'Unsupported Mobile Money amount. Allowed amounts: 500, 5,000, or 10,000 UGX.',
+      });
       return;
     }
     if (rawPhone.length < 9) {
@@ -1527,13 +1674,13 @@ async function startServer() {
           },
           body: JSON.stringify({
             tx_ref: txRef,
-            amount: '5000',
+            amount: String(requestedAmount),
             currency: 'UGX',
             network: provider === 'airtel' ? 'AIRTEL' : 'MTN',
             email: `${uid}@mirex.app`,
             phone_number: normalizedPhone,
             fullname: body?.displayName || 'Mirex Member',
-            meta: { uid, plan: purposeLabel },
+            meta: { uid, plan: purposeLabel, amountUgx: requestedAmount },
           }),
         });
         const flwJson = (await flwResp.json()) as {
@@ -1551,7 +1698,7 @@ async function startServer() {
         MOMO_PENDING_REFS.set(txRef, {
           provider: 'flutterwave',
           phone: normalizedPhone,
-          amountUgx: 5000,
+          amountUgx: requestedAmount,
           uid,
           createdAt: Date.now(),
         });
@@ -1559,9 +1706,9 @@ async function startServer() {
           referenceId: txRef,
           provider,
           status: 'PENDING',
-          amountUgx: 5000,
+          amountUgx: requestedAmount,
           redirectUrl: flwJson.meta?.authorization?.redirect || null,
-          message: `Approve the 5,000 UGX ${provider.toUpperCase()} Mobile Money prompt on ${normalizedPhone}.`,
+          message: `Approve the ${requestedAmount.toLocaleString()} UGX ${provider.toUpperCase()} Mobile Money prompt on ${normalizedPhone}.`,
         });
         return;
       } catch {
@@ -1605,7 +1752,7 @@ async function startServer() {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            amount: '5000',
+            amount: String(requestedAmount),
             currency: momoEnv === 'production' ? 'UGX' : 'EUR',
             externalId: txRef,
             payer: { partyIdType: 'MSISDN', partyId: normalizedPhone },
@@ -1620,7 +1767,7 @@ async function startServer() {
         MOMO_PENDING_REFS.set(uuidRef, {
           provider: 'mtn',
           phone: normalizedPhone,
-          amountUgx: 5000,
+          amountUgx: requestedAmount,
           uid,
           createdAt: Date.now(),
         });
@@ -1628,8 +1775,8 @@ async function startServer() {
           referenceId: uuidRef,
           provider: 'mtn',
           status: 'PENDING',
-          amountUgx: 5000,
-          message: `MTN MoMo prompt sent to ${normalizedPhone} for 5,000 UGX. Enter your PIN to confirm.`,
+          amountUgx: requestedAmount,
+          message: `MTN MoMo prompt sent to ${normalizedPhone} for ${requestedAmount.toLocaleString()} UGX. Enter your PIN to confirm.`,
         });
         return;
       } catch {
@@ -1642,7 +1789,7 @@ async function startServer() {
     res.status(503).json({
       code: 'GATEWAY_NOT_CONFIGURED',
       error:
-        'Live MTN MoMo / Airtel Money merchant credentials are not configured yet on this server. Add FLW_SECRET_KEY or MOMO_SUBSCRIPTION_KEY + MOMO_API_USER + MOMO_API_KEY in Settings > Secrets to process real 5,000 UGX payments.',
+        `Live MTN MoMo / Airtel Money merchant credentials are not configured yet on this server. Add FLW_SECRET_KEY or MOMO_SUBSCRIPTION_KEY + MOMO_API_USER + MOMO_API_KEY in Settings > Secrets to process real ${requestedAmount.toLocaleString()} UGX payments.`,
     });
   });
 
@@ -1652,6 +1799,7 @@ async function startServer() {
       res.status(400).json({ error: 'Missing payment reference.' });
       return;
     }
+    const pending = MOMO_PENDING_REFS.get(ref);
 
     const flwKey = process.env.FLW_SECRET_KEY?.trim();
     if (flwKey && (ref.startsWith('MIREX_PAY_') || ref.startsWith('MIREX_GOLD_'))) {
@@ -1666,7 +1814,11 @@ async function startServer() {
         };
         const txStatus = String(verifyJson.data?.status || '').toLowerCase();
         if (verifyResp.ok && verifyJson.status === 'success' && txStatus === 'successful') {
-          res.json({ referenceId: ref, status: 'SUCCESSFUL', amountUgx: verifyJson.data?.amount || 5000 });
+          res.json({
+            referenceId: ref,
+            status: 'SUCCESSFUL',
+            amountUgx: verifyJson.data?.amount || pending?.amountUgx || 5000,
+          });
           return;
         }
         if (txStatus === 'failed') {
@@ -1708,7 +1860,11 @@ async function startServer() {
           },
         });
         const statusJson = (await statusResp.json()) as { status?: string };
-        res.json({ referenceId: ref, status: statusJson.status || 'PENDING', amountUgx: 5000 });
+        res.json({
+          referenceId: ref,
+          status: statusJson.status || 'PENDING',
+          amountUgx: pending?.amountUgx || 5000,
+        });
         return;
       } catch {
         res.status(502).json({ error: 'Unable to query MTN MoMo payment status.' });

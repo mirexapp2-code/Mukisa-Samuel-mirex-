@@ -39,6 +39,8 @@ import { MusicPlayerOverlay } from './components/MusicPlayerOverlay';
 import { PhotosView } from './components/PhotosView';
 import { ProfileView } from './components/ProfileView';
 import { PromPaymentModal, type PromTargetOption } from './components/PromPaymentModal';
+import { MirexTVView } from './components/MirexTVView';
+import { ShareToMirexModal } from './components/ShareToMirexModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
 import { StatusView } from './components/StatusView';
@@ -51,9 +53,16 @@ import { useMirexStore } from './hooks/useMirexStore';
 import { useWebRTCCall } from './hooks/useWebRTCCall';
 import { useRewardsAndWorld } from './hooks/useRewardsAndWorld';
 import { useGroupsAndProm } from './hooks/useGroupsAndProm';
+import { useMirexTV } from './hooks/useMirexTV';
 import { getStoredGuestUser } from './lib/guestUser';
 import { compressImageFile } from './lib/mediaUtils';
-import type { ActiveTab, Contact, Conversation, DiscoverableGroup } from './types/mirex';
+import type {
+  ActiveTab,
+  Contact,
+  Conversation,
+  DiscoverableGroup,
+  IncomingSharePayload,
+} from './types/mirex';
 
 const OFFLINE_PREVIEW_KEY = 'mirex_offline_preview_v1';
 
@@ -155,6 +164,143 @@ function MirexApp() {
   const [referEarnOpen, setReferEarnOpen] = useState(false);
   const [goldModalOpen, setGoldModalOpen] = useState(false);
   const [promModalOpen, setPromModalOpen] = useState(false);
+  const [mirexTVOpen, setMirexTVOpen] = useState(false);
+  const [deepLinkVideoId, setDeepLinkVideoId] = useState<string | null>(null);
+  const [incomingSharePayload, setIncomingSharePayload] =
+    useState<IncomingSharePayload | null>(null);
+  const [pendingTVUpload, setPendingTVUpload] = useState<{
+    file: File | null;
+    caption: string;
+  } | null>(null);
+
+  const mirexTV = useMirexTV({
+    firebaseUser: store.firebaseUser,
+    currentUid: store.currentUid,
+    userPublic: store.userPublic,
+    isCloudMode: store.isCloudMode,
+    rewardProfile: rewards.rewardProfile,
+    activePromCrowns: groupsAndProm.activePromCrowns,
+    promHistory: groupsAndProm.myPromHistory,
+    blockedUids: store.userPrivate.blockedUids || [],
+    notify: store.notify,
+  });
+
+  // Handle ?tv=<videoId> deep-links & incoming Android/OS Web Share Target (?share-target=1)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const tvId = params.get('tv');
+    const isShareTarget = params.get('share-target') === '1';
+    const qTitle = params.get('title') || '';
+    const qText = params.get('text') || '';
+    const qUrl = params.get('url') || '';
+
+    if (tvId) {
+      setDeepLinkVideoId(tvId);
+      setActiveTab('updates');
+      setMirexTVOpen(true);
+    }
+
+    if (isShareTarget || qTitle || qText || qUrl) {
+      void (async () => {
+        let title = qTitle;
+        let text = qText;
+        let url = qUrl;
+        let file: File | null = null;
+        let previewUrl = '';
+        let mimeType = '';
+
+        try {
+          if ('caches' in window) {
+            const cache = await caches.open('mirex-share-target-v1');
+            const metaResp = await cache.match('/_shared-meta.json');
+            if (metaResp) {
+              const meta = (await metaResp.json()) as {
+                title?: string;
+                text?: string;
+                url?: string;
+                hasMedia?: boolean;
+                fileName?: string;
+                mimeType?: string;
+              };
+              title = title || meta.title || '';
+              text = text || meta.text || '';
+              url = url || meta.url || '';
+              if (meta.hasMedia) {
+                const mediaResp = await cache.match('/_shared-media');
+                if (mediaResp) {
+                  const blob = await mediaResp.blob();
+                  mimeType = meta.mimeType || blob.type || 'video/mp4';
+                  file = new File([blob], meta.fileName || 'shared-media', {
+                    type: mimeType,
+                  });
+                  previewUrl = URL.createObjectURL(file);
+                }
+              }
+              await cache.delete('/_shared-meta.json');
+              await cache.delete('/_shared-media');
+            }
+          }
+        } catch {
+          // Ignore cache unavailable errors
+        }
+
+        if (file || title || text || url) {
+          setIncomingSharePayload({
+            title,
+            text,
+            url,
+            file,
+            previewUrl,
+            mimeType,
+          });
+        }
+      })();
+      window.history.replaceState({}, '', '/');
+    }
+  }, []);
+
+  const handleShareToMirexGroup = useCallback(
+    async (groupOrConvId: string, text: string, mediaUrl?: string) => {
+      let targetConvId = groupOrConvId;
+      const already = store.conversations.some((c) => c.id === groupOrConvId);
+      if (!already) {
+        const grp = groupsAndProm.discoverableGroups.find(
+          (g) => (g.conversationId || g.id) === groupOrConvId || g.id === groupOrConvId
+        );
+        if (grp) {
+          targetConvId = await groupsAndProm.joinDiscoverableGroup(
+            grp,
+            store.ensureLocalGroupConversation
+          );
+        }
+      }
+      await store.sendMessage(targetConvId, {
+        type: mediaUrl ? 'image' : 'text',
+        text,
+        mediaUrl,
+      });
+      store.setActiveConvId(targetConvId);
+      setActiveTab('chats');
+      setMirexTVOpen(false);
+      store.notify('Shared to group chat!');
+    },
+    [groupsAndProm, store]
+  );
+
+  const handleShareToDirectChat = useCallback(
+    async (convId: string, text: string, mediaUrl?: string) => {
+      await store.sendMessage(convId, {
+        type: mediaUrl ? 'image' : 'text',
+        text,
+        mediaUrl,
+      });
+      store.setActiveConvId(convId);
+      setActiveTab('chats');
+      setMirexTVOpen(false);
+      store.notify('Shared to chat!');
+    },
+    [store]
+  );
 
   const promSelectableTargets = useMemo<PromTargetOption[]>(() => {
     const byId = new Map<string, PromTargetOption>();
@@ -585,6 +731,56 @@ function MirexApp() {
               setActiveTab('chats');
               store.notify(`Reply sent to ${authorName}`);
             }}
+            mirexTVOpen={mirexTVOpen}
+            onOpenMirexTV={setMirexTVOpen}
+            mirexTVVideoCount={mirexTV.videos.length}
+            mirexTVElement={
+              <MirexTVView
+                currentUid={store.currentUid}
+                userPublic={store.userPublic}
+                isCloudMode={store.isCloudMode}
+                videos={mirexTV.videos}
+                followingUidSet={mirexTV.followingUidSet}
+                activeAds={mirexTV.activeAds}
+                allAds={mirexTV.ads}
+                reports={mirexTV.reports}
+                ownerLedger={mirexTV.ownerLedger}
+                ownerRevenueSummary={mirexTV.ownerRevenueSummary}
+                isOwnerAdmin={mirexTV.isOwnerAdmin}
+                promCreatorUidSet={mirexTV.promCreatorUidSet}
+                rewardProfile={rewards.rewardProfile}
+                officialGroups={groupsAndProm.officialGroups}
+                communityGroups={groupsAndProm.communityGroups}
+                conversations={store.conversations}
+                initialVideoId={deepLinkVideoId}
+                pendingUploadFile={pendingTVUpload?.file || null}
+                pendingUploadCaption={pendingTVUpload?.caption || ''}
+                onClearPendingUpload={() => setPendingTVUpload(null)}
+                getCreatorStats={mirexTV.getCreatorStats}
+                onExitMirexTV={() => setMirexTVOpen(false)}
+                onPublishVideo={mirexTV.publishVideo}
+                onAlsoPostStatus={async (st) => {
+                  await store.createStatus(st);
+                }}
+                onIncrementView={mirexTV.incrementView}
+                onToggleLike={mirexTV.toggleLike}
+                onSubscribeComments={mirexTV.subscribeComments}
+                onAddComment={mirexTV.addComment}
+                onToggleFollow={mirexTV.toggleFollow}
+                onSendGift={mirexTV.sendCreatorGift}
+                onBoostVideo={mirexTV.boostVideo}
+                onReportVideo={mirexTV.reportVideo}
+                onDeleteVideo={mirexTV.deleteVideo}
+                onBlockUser={store.blockUser}
+                onCreateAd={mirexTV.createSponsoredAd}
+                onToggleAdActive={mirexTV.toggleAdActive}
+                onDeleteAd={mirexTV.deleteAd}
+                onSendToGroup={handleShareToMirexGroup}
+                onSendToDirectChat={handleShareToDirectChat}
+                onRequireSignIn={() => setAuthModalOpen(true)}
+                onNotify={store.notify}
+              />
+            }
           />
         );
       case 'communities':
@@ -1521,6 +1717,33 @@ function MirexApp() {
         }}
         onClaimCrownAfterPayment={groupsAndProm.claimPromCrownAfterPayment}
         onRequireSignIn={() => setAuthModalOpen(true)}
+      />
+
+      {/* Incoming Share Target Picker ("Share to:" from TikTok/YouTube/Gallery) */}
+      <ShareToMirexModal
+        open={Boolean(incomingSharePayload)}
+        onClose={() => {
+          if (incomingSharePayload?.previewUrl) {
+            URL.revokeObjectURL(incomingSharePayload.previewUrl);
+          }
+          setIncomingSharePayload(null);
+        }}
+        mode="incoming"
+        incomingPayload={incomingSharePayload}
+        conversations={store.conversations}
+        officialGroups={groupsAndProm.officialGroups}
+        communityGroups={groupsAndProm.communityGroups}
+        onSendToGroup={handleShareToMirexGroup}
+        onSendToDirectChat={handleShareToDirectChat}
+        onPostToStatus={async (st) => {
+          await store.createStatus(st);
+        }}
+        onOpenMirexTVUpload={(file, caption) => {
+          setPendingTVUpload({ file, caption });
+          setActiveTab('updates');
+          setMirexTVOpen(true);
+        }}
+        onNotify={store.notify}
       />
 
       {/* Offline Status Banner */}

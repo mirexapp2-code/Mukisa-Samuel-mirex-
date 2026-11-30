@@ -1,0 +1,33 @@
+<!-- Android Share Sheet Intent Filter for Mirex TWA / APK Wrapper (AndroidManifest.xml) -->
+<activity
+    android:name="com.mirex.app.MainActivity"
+    android:exported="true"
+    android:launchMode="singleTask">
+
+    <!-- Standard Launcher -->
+    <intent-filter>
+        <action android:name="android.intent.action.MAIN" />
+        <category android:name="android.intent.category.LAUNCHER" />
+    </intent-filter>
+
+    <!-- Receive shared videos from TikTok, YouTube, Gallery, etc. -->
+    <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="video/*" />
+    </intent-filter>
+
+    <!-- Receive shared images from Gallery / social apps -->
+    <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="image/*" />
+    </intent-filter>
+
+    <!-- Receive shared links / captions (YouTube, TikTok, text) -->
+    <intent-filter>
+        <action android:name="android.intent.action.SEND" />
+        <category android:name="android.intent.category.DEFAULT" />
+        <data android:mimeType="text/plain" />
+    </intent-filter>
+</activity>

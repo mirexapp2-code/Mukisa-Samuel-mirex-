@@ -278,7 +278,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
-        "type": { "type": "string", "enum": ["quiz", "referral", "captain_commission", "fan_of_week", "gift_sent", "gift_received", "gold_subscription"] },
+        "type": { "type": "string", "enum": ["quiz", "referral", "captain_commission", "fan_of_week", "gift_sent", "gift_received", "gold_subscription", "video_boost", "tv_gift_sent", "tv_gift_received"] },
         "amountUgx": { "type": "number" },
         "description": { "type": "string", "minLength": 1, "maxLength": 200 },
         "relatedUid": { "type": "string", "minLength": 0, "maxLength": 128 },
@@ -487,6 +487,142 @@
         "expiresAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "conversationId", "conversationTitle", "chatType", "role", "gender", "winnerUid", "winnerName", "winnerPhotoUrl", "amountUgx", "provider", "paymentRef", "paidAt", "expiresAt"]
+    },
+    "MirexTVVideo": {
+      "title": "MirexTVVideo",
+      "description": "Vertical TikTok-style short video on Mirex TV.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "videoUrl": { "type": "string", "minLength": 1, "maxLength": 500000 },
+        "thumbnailUrl": { "type": "string", "minLength": 0, "maxLength": 200000 },
+        "caption": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "hashtags": { "type": "array" },
+        "groupId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "groupTitle": { "type": "string", "minLength": 0, "maxLength": 100 },
+        "durationLimitSec": { "type": "number" },
+        "filterCss": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "playbackRate": { "type": "number" },
+        "overlayText": { "type": "string", "minLength": 0, "maxLength": 140 },
+        "overlayColor": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "musicTrackId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "musicTitle": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "musicArtist": { "type": "string", "minLength": 0, "maxLength": 80 },
+        "musicPreviewUrl": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "trimStartSec": { "type": "number" },
+        "trimEndSec": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "likedByIds": { "type": "array" },
+        "commentsCount": { "type": "number" },
+        "giftsUgxTotal": { "type": "number" },
+        "boostedUntil": { "type": "number" },
+        "boostPaymentRef": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "creatorId", "creatorName", "creatorPhotoUrl", "videoUrl", "thumbnailUrl", "caption", "hashtags", "groupId", "groupTitle", "durationLimitSec", "filterCss", "playbackRate", "overlayText", "overlayColor", "musicTrackId", "musicTitle", "musicArtist", "musicPreviewUrl", "trimStartSec", "trimEndSec", "viewsCount", "likedByIds", "commentsCount", "giftsUgxTotal", "boostedUntil", "createdAt", "updatedAt"]
+    },
+    "MirexTVComment": {
+      "title": "MirexTVComment",
+      "description": "Comment on a Mirex TV video.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "authorPhotoUrl": { "type": "string", "minLength": 0, "maxLength": 300000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "authorId", "authorName", "authorPhotoUrl", "text", "createdAt"]
+    },
+    "MirexTVFollow": {
+      "title": "MirexTVFollow",
+      "description": "Creator follow relationship in Mirex TV.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 260 },
+        "followerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "followerUid", "targetUid", "createdAt"]
+    },
+    "MirexTVGift": {
+      "title": "MirexTVGift",
+      "description": "Paid UGX creator gift with 80/20 Creator/Owner split.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "giftKind": { "type": "string", "enum": ["rose", "crown", "diamond"] },
+        "amountUgx": { "type": "number" },
+        "creatorShareUgx": { "type": "number" },
+        "ownerShareUgx": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["wallet", "momo"] },
+        "paymentRef": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "senderUid", "senderName", "creatorUid", "creatorName", "giftKind", "amountUgx", "creatorShareUgx", "ownerShareUgx", "paymentMethod", "paymentRef", "createdAt"]
+    },
+    "MirexTVAd": {
+      "title": "MirexTVAd",
+      "description": "Owner-managed Sponsored Ad inserted every 3-4 videos in Mirex TV.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "subtitle": { "type": "string", "minLength": 0, "maxLength": 240 },
+        "sponsorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "mediaType": { "type": "string", "enum": ["image", "video"] },
+        "mediaUrl": { "type": "string", "minLength": 1, "maxLength": 500000 },
+        "ctaLabel": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "ctaUrl": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "active": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdByEmail": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "title", "subtitle", "sponsorName", "mediaType", "mediaUrl", "ctaLabel", "ctaUrl", "active", "createdByUid", "createdByEmail", "createdAt", "updatedAt"]
+    },
+    "MirexTVReport": {
+      "title": "MirexTVReport",
+      "description": "Safety report filed against a Mirex TV video.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "creatorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "videoId", "reporterUid", "creatorUid", "reason", "createdAt"]
+    },
+    "MirexOwnerLedgerEntry": {
+      "title": "MirexOwnerLedgerEntry",
+      "description": "Owner revenue tracking for Mukisa Samuel (20% creator gift commissions and 10,000 UGX paid boosts).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "source": { "type": "string", "enum": ["gift_commission", "video_boost", "sponsored_ad"] },
+        "amountUgx": { "type": "number" },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "fromUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "paymentRef": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "source", "amountUgx", "description", "fromUid", "videoId", "paymentRef", "createdAt"]
     }
   },
   "firestore": {
@@ -601,6 +737,34 @@
     "/prom_history/{entryId}": {
       "schema": { "$ref": "#/entities/PromCrown" },
       "description": "Permanent Prom King / Prom Queen history."
+    },
+    "/tv_videos/{videoId}": {
+      "schema": { "$ref": "#/entities/MirexTVVideo" },
+      "description": "TikTok-style Mirex TV vertical videos."
+    },
+    "/tv_videos/{videoId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/MirexTVComment" },
+      "description": "Comments on Mirex TV videos."
+    },
+    "/tv_follows/{followId}": {
+      "schema": { "$ref": "#/entities/MirexTVFollow" },
+      "description": "Creator follow graph in Mirex TV."
+    },
+    "/tv_gifts/{giftId}": {
+      "schema": { "$ref": "#/entities/MirexTVGift" },
+      "description": "Creator gift records with 80/20 split."
+    },
+    "/tv_ads/{adId}": {
+      "schema": { "$ref": "#/entities/MirexTVAd" },
+      "description": "Owner-managed Sponsored Ads in Mirex TV."
+    },
+    "/tv_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/MirexTVReport" },
+      "description": "Safety reports for Mirex TV videos."
+    },
+    "/tv_owner_ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/MirexOwnerLedgerEntry" },
+      "description": "Owner revenue ledger for Mukisa Samuel."
     }
   }
 }

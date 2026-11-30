@@ -266,7 +266,10 @@ export interface RewardLedgerEntry {
     | 'fan_of_week'
     | 'gift_sent'
     | 'gift_received'
-    | 'gold_subscription';
+    | 'gold_subscription'
+    | 'video_boost'
+    | 'tv_gift_sent'
+    | 'tv_gift_received';
   amountUgx: number;
   description: string;
   relatedUid: string;
@@ -482,4 +485,117 @@ export interface PromHistoryEntry {
   paidAt: number;
   expiresAt: number;
 }
+
+export type MirexTVGiftKind = 'rose' | 'crown' | 'diamond';
+
+export interface MirexTVVideo {
+  id: string;
+  creatorId: string;
+  creatorName: string;
+  creatorPhotoUrl: string;
+  videoUrl: string;
+  thumbnailUrl: string;
+  caption: string;
+  hashtags: string[];
+  groupId: string;
+  groupTitle: string;
+  durationLimitSec: 15 | 30 | 60 | 180;
+  filterCss: string;
+  playbackRate: number;
+  overlayText: string;
+  overlayColor: string;
+  musicTrackId: string;
+  musicTitle: string;
+  musicArtist: string;
+  musicPreviewUrl: string;
+  trimStartSec: number;
+  trimEndSec: number;
+  viewsCount: number;
+  likedByIds: string[];
+  commentsCount: number;
+  giftsUgxTotal: number;
+  boostedUntil: number;
+  boostPaymentRef?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MirexTVComment {
+  id: string;
+  videoId: string;
+  authorId: string;
+  authorName: string;
+  authorPhotoUrl: string;
+  text: string;
+  createdAt: number;
+}
+
+export interface MirexTVFollow {
+  id: string;
+  followerUid: string;
+  targetUid: string;
+  createdAt: number;
+}
+
+export interface MirexTVGift {
+  id: string;
+  videoId: string;
+  senderUid: string;
+  senderName: string;
+  creatorUid: string;
+  creatorName: string;
+  giftKind: MirexTVGiftKind;
+  amountUgx: number;
+  creatorShareUgx: number;
+  ownerShareUgx: number;
+  paymentMethod: 'wallet' | 'momo';
+  paymentRef: string;
+  createdAt: number;
+}
+
+export interface MirexTVAd {
+  id: string;
+  title: string;
+  subtitle: string;
+  sponsorName: string;
+  mediaType: 'image' | 'video';
+  mediaUrl: string;
+  ctaLabel: string;
+  ctaUrl: string;
+  active: boolean;
+  createdByUid: string;
+  createdByEmail: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface MirexTVReport {
+  id: string;
+  videoId: string;
+  reporterUid: string;
+  creatorUid: string;
+  reason: string;
+  createdAt: number;
+}
+
+export interface MirexOwnerLedgerEntry {
+  id: string;
+  source: 'gift_commission' | 'video_boost' | 'sponsored_ad';
+  amountUgx: number;
+  description: string;
+  fromUid: string;
+  videoId: string;
+  paymentRef: string;
+  createdAt: number;
+}
+
+export interface IncomingSharePayload {
+  title: string;
+  text: string;
+  url: string;
+  file: File | null;
+  previewUrl: string;
+  mimeType: string;
+}
+
 

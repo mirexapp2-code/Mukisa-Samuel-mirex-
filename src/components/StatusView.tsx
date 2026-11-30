@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -90,6 +90,10 @@ interface StatusViewProps {
   onPostToChannel: (channelId: string, text: string) => Promise<void>;
   onOpenProfile?: () => void;
   onReplyStatus?: (authorId: string, authorName: string, text: string) => Promise<void>;
+  mirexTVOpen?: boolean;
+  onOpenMirexTV?: (open: boolean) => void;
+  mirexTVVideoCount?: number;
+  mirexTVElement?: ReactNode;
 }
 
 const TEXT_STATUS_COLORS = [
@@ -125,6 +129,10 @@ export function StatusView({
   onPostToChannel,
   onOpenProfile,
   onReplyStatus,
+  mirexTVOpen = false,
+  onOpenMirexTV,
+  mirexTVVideoCount = 0,
+  mirexTVElement,
 }: StatusViewProps) {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [replying, setReplying] = useState(false);
@@ -679,6 +687,44 @@ export function StatusView({
         </div>
       </header>
 
+      {/* Segmented Tab Switcher: Updates | Videos · Mirex TV */}
+      {onOpenMirexTV && (
+        <div className="px-4 pb-2.5 shrink-0">
+          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F0F2F5] dark:bg-[#202C33]">
+            <button
+              type="button"
+              onClick={() => onOpenMirexTV(false)}
+              className={`h-9 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
+                !mirexTVOpen
+                  ? 'bg-white dark:bg-[#111B21] text-[#111B21] dark:text-[#E9EDEF] shadow-xs'
+                  : 'text-[#667781] dark:text-[#8696A0]'
+              }`}
+            >
+              Updates
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenMirexTV(true)}
+              className={`h-9 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                mirexTVOpen
+                  ? 'bg-[#090B0E] text-[#25D366] shadow-xs'
+                  : 'text-[#111B21] dark:text-[#E9EDEF] hover:text-[#008069] dark:hover:text-[#25D366]'
+              }`}
+            >
+              <Video className="w-3.5 h-3.5 text-[#25D366]" />
+              <span>Videos · Mirex TV</span>
+              {mirexTVVideoCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#25D366] text-[#052814] text-[10px] font-extrabold leading-none">
+                  {mirexTVVideoCount}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {mirexTVOpen && mirexTVElement}
+
       {showSearch && (
         <div className="px-4 pb-2.5 shrink-0">
           <div className="flex items-center gap-2 px-3.5 h-10 rounded-full bg-[#F0F2F5] dark:bg-[#202C33]">
@@ -1181,6 +1227,16 @@ export function StatusView({
                   Official 7 Groups prioritized first
                 </p>
               </div>
+              {onOpenMirexTV && (
+                <button
+                  type="button"
+                  onClick={() => onOpenMirexTV(true)}
+                  className="px-3.5 py-1.5 rounded-full bg-[#090B0E] text-[#25D366] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
+                >
+                  <Play className="w-3 h-3 fill-current" />
+                  <span>Open Mirex TV</span>
+                </button>
+              )}
             </div>
 
             <div className="px-4 flex items-center gap-2.5 overflow-x-auto pb-1 no-scrollbar">

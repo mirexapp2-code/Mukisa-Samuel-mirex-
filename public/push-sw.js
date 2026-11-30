@@ -63,3 +63,54 @@ self.addEventListener('notificationclick', (event) => {
     );
   }
 });
+
+// Handle Android / OS Web Share Target POSTs (video/*, image/*, text/plain)
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method === 'POST' && url.pathname === '/share-target') {
+    event.respondWith(
+      (async () => {
+        try {
+          const formData = await event.request.formData();
+          const title = String(formData.get('title') || '');
+          const text = String(formData.get('text') || '');
+          const sharedUrl = String(formData.get('url') || '');
+          const mediaFile = formData.get('media');
+          const cache = await caches.open('mirex-share-target-v1');
+          const meta = {
+            title,
+            text,
+            url: sharedUrl,
+            hasMedia: Boolean(mediaFile && typeof mediaFile !== 'string'),
+            fileName:
+              mediaFile && typeof mediaFile !== 'string' ? mediaFile.name || 'shared-media' : '',
+            mimeType:
+              mediaFile && typeof mediaFile !== 'string' ? mediaFile.type || '' : '',
+            createdAt: Date.now(),
+          };
+          await cache.put(
+            '/_shared-meta.json',
+            new Response(JSON.stringify(meta), {
+              headers: { 'Content-Type': 'application/json' },
+            })
+          );
+          if (mediaFile && typeof mediaFile !== 'string') {
+            await cache.put(
+              '/_shared-media',
+              new Response(mediaFile, {
+                headers: {
+                  'Content-Type': mediaFile.type || 'application/octet-stream',
+                },
+              })
+            );
+          } else {
+            await cache.delete('/_shared-media');
+          }
+        } catch {
+          // Proceed cleanly to app root even if empty payload
+        }
+        return Response.redirect('/?share-target=1', 303);
+      })()
+    );
+  }
+});

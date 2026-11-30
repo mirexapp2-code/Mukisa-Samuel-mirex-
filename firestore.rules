@@ -16,6 +16,13 @@ service cloud.firestore {
       return isSignedIn();
     }
 
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'mirexapp2@gmail.com' && request.auth.token.email_verified == true)
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -293,7 +300,7 @@ service cloud.firestore {
         && data.id == txId
         && isValidId(data.id)
         && isValidId(data.uid)
-        && data.type in ['quiz', 'referral', 'captain_commission', 'fan_of_week', 'gift_sent', 'gift_received', 'gold_subscription']
+        && data.type in ['quiz', 'referral', 'captain_commission', 'fan_of_week', 'gift_sent', 'gift_received', 'gold_subscription', 'video_boost', 'tv_gift_sent', 'tv_gift_received']
         && data.amountUgx is number && data.amountUgx >= -1000000 && data.amountUgx <= 1000000
         && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
         && data.relatedUid is string && data.relatedUid.size() <= 128
@@ -487,6 +494,129 @@ service cloud.firestore {
 
     function isValidPromHistory(data, entryId) {
       return isValidPromCrown(data, entryId);
+    }
+
+    function isValidMirexTVVideo(data, videoId) {
+      return data.keys().hasAll(['id', 'creatorId', 'creatorName', 'creatorPhotoUrl', 'videoUrl', 'thumbnailUrl', 'caption', 'hashtags', 'groupId', 'groupTitle', 'durationLimitSec', 'filterCss', 'playbackRate', 'overlayText', 'overlayColor', 'musicTrackId', 'musicTitle', 'musicArtist', 'musicPreviewUrl', 'trimStartSec', 'trimEndSec', 'viewsCount', 'likedByIds', 'commentsCount', 'giftsUgxTotal', 'boostedUntil', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'creatorId', 'creatorName', 'creatorPhotoUrl', 'videoUrl', 'thumbnailUrl', 'caption', 'hashtags', 'groupId', 'groupTitle', 'durationLimitSec', 'filterCss', 'playbackRate', 'overlayText', 'overlayColor', 'musicTrackId', 'musicTitle', 'musicArtist', 'musicPreviewUrl', 'trimStartSec', 'trimEndSec', 'viewsCount', 'likedByIds', 'commentsCount', 'giftsUgxTotal', 'boostedUntil', 'boostPaymentRef', 'createdAt', 'updatedAt'])
+        && data.id == videoId
+        && isValidId(data.id)
+        && isValidId(data.creatorId)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.creatorPhotoUrl is string && data.creatorPhotoUrl.size() <= 300000
+        && data.videoUrl is string && data.videoUrl.size() >= 1 && data.videoUrl.size() <= 500000
+        && data.thumbnailUrl is string && data.thumbnailUrl.size() <= 200000
+        && data.caption is string && data.caption.size() <= 400
+        && data.hashtags is list && data.hashtags.size() <= 15 && (data.hashtags.size() == 0 || (data.hashtags[0] is string && data.hashtags[0].size() <= 48))
+        && data.groupId is string && data.groupId.size() <= 128
+        && data.groupTitle is string && data.groupTitle.size() <= 100
+        && data.durationLimitSec in [15, 30, 60, 180]
+        && data.filterCss is string && data.filterCss.size() <= 80
+        && data.playbackRate is number && data.playbackRate >= 0.5 && data.playbackRate <= 2.5
+        && data.overlayText is string && data.overlayText.size() <= 140
+        && data.overlayColor is string && data.overlayColor.size() <= 32
+        && data.musicTrackId is string && data.musicTrackId.size() <= 128
+        && data.musicTitle is string && data.musicTitle.size() <= 120
+        && data.musicArtist is string && data.musicArtist.size() <= 80
+        && data.musicPreviewUrl is string && data.musicPreviewUrl.size() <= 400
+        && data.trimStartSec is number && data.trimStartSec >= 0 && data.trimStartSec <= 180
+        && data.trimEndSec is number && data.trimEndSec >= 0 && data.trimEndSec <= 180
+        && data.viewsCount is number && data.viewsCount >= 0 && data.viewsCount <= 1000000000
+        && isValidBoundedUidList(data.likedByIds, 0, 5000)
+        && data.commentsCount is number && data.commentsCount >= 0 && data.commentsCount <= 10000000
+        && data.giftsUgxTotal is number && data.giftsUgxTotal >= 0 && data.giftsUgxTotal <= 1000000000
+        && data.boostedUntil is number && data.boostedUntil >= 0
+        && (!('boostPaymentRef' in data) || (data.boostPaymentRef is string && data.boostPaymentRef.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMirexTVComment(data, videoId, commentId) {
+      return data.keys().hasAll(['id', 'videoId', 'authorId', 'authorName', 'authorPhotoUrl', 'text', 'createdAt'])
+        && data.keys().hasOnly(['id', 'videoId', 'authorId', 'authorName', 'authorPhotoUrl', 'text', 'createdAt'])
+        && data.id == commentId
+        && isValidId(data.id)
+        && data.videoId == videoId
+        && isValidId(data.videoId)
+        && isValidId(data.authorId)
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorPhotoUrl is string && data.authorPhotoUrl.size() <= 300000
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 500
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMirexTVFollow(data, followId) {
+      return data.keys().hasAll(['id', 'followerUid', 'targetUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'followerUid', 'targetUid', 'createdAt'])
+        && data.id == followId
+        && isValidId(data.id)
+        && isValidId(data.followerUid)
+        && isValidId(data.targetUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMirexTVGift(data, giftId) {
+      return data.keys().hasAll(['id', 'videoId', 'senderUid', 'senderName', 'creatorUid', 'creatorName', 'giftKind', 'amountUgx', 'creatorShareUgx', 'ownerShareUgx', 'paymentMethod', 'paymentRef', 'createdAt'])
+        && data.keys().hasOnly(['id', 'videoId', 'senderUid', 'senderName', 'creatorUid', 'creatorName', 'giftKind', 'amountUgx', 'creatorShareUgx', 'ownerShareUgx', 'paymentMethod', 'paymentRef', 'createdAt'])
+        && data.id == giftId
+        && isValidId(data.id)
+        && isValidId(data.videoId)
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 80
+        && isValidId(data.creatorUid)
+        && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
+        && data.giftKind in ['rose', 'crown', 'diamond']
+        && data.amountUgx in [500, 5000, 10000]
+        && data.creatorShareUgx is number && data.creatorShareUgx >= 0 && data.creatorShareUgx <= 10000
+        && data.ownerShareUgx is number && data.ownerShareUgx >= 0 && data.ownerShareUgx <= 10000
+        && data.paymentMethod in ['wallet', 'momo']
+        && data.paymentRef is string && data.paymentRef.size() <= 128
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMirexTVAd(data, adId) {
+      return data.keys().hasAll(['id', 'title', 'subtitle', 'sponsorName', 'mediaType', 'mediaUrl', 'ctaLabel', 'ctaUrl', 'active', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'subtitle', 'sponsorName', 'mediaType', 'mediaUrl', 'ctaLabel', 'ctaUrl', 'active', 'createdByUid', 'createdByEmail', 'createdAt', 'updatedAt'])
+        && data.id == adId
+        && isValidId(data.id)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+        && data.subtitle is string && data.subtitle.size() <= 240
+        && data.sponsorName is string && data.sponsorName.size() >= 1 && data.sponsorName.size() <= 80
+        && data.mediaType in ['image', 'video']
+        && data.mediaUrl is string && data.mediaUrl.size() >= 1 && data.mediaUrl.size() <= 500000
+        && data.ctaLabel is string && data.ctaLabel.size() >= 1 && data.ctaLabel.size() <= 40
+        && data.ctaUrl is string && data.ctaUrl.size() >= 1 && data.ctaUrl.size() <= 300
+        && data.active is bool
+        && isValidId(data.createdByUid)
+        && data.createdByEmail is string && data.createdByEmail.size() >= 1 && data.createdByEmail.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMirexTVReport(data, reportId) {
+      return data.keys().hasAll(['id', 'videoId', 'reporterUid', 'creatorUid', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['id', 'videoId', 'reporterUid', 'creatorUid', 'reason', 'createdAt'])
+        && data.id == reportId
+        && isValidId(data.id)
+        && isValidId(data.videoId)
+        && isValidId(data.reporterUid)
+        && isValidId(data.creatorUid)
+        && data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidOwnerLedgerEntry(data, entryId) {
+      return data.keys().hasAll(['id', 'source', 'amountUgx', 'description', 'fromUid', 'videoId', 'paymentRef', 'createdAt'])
+        && data.keys().hasOnly(['id', 'source', 'amountUgx', 'description', 'fromUid', 'videoId', 'paymentRef', 'createdAt'])
+        && data.id == entryId
+        && isValidId(data.id)
+        && data.source in ['gift_commission', 'video_boost', 'sponsored_ad']
+        && data.amountUgx is number && data.amountUgx >= 0 && data.amountUgx <= 1000000
+        && data.description is string && data.description.size() >= 1 && data.description.size() <= 200
+        && isValidId(data.fromUid)
+        && data.videoId is string && data.videoId.size() <= 128
+        && data.paymentRef is string && data.paymentRef.size() <= 128
+        && data.createdAt is timestamp;
     }
 
     // Users (Public directory profile)
@@ -880,10 +1010,10 @@ service cloud.firestore {
             && incoming().totalEarnedUgx == existing().totalEarnedUgx + (incoming().balanceUgx - existing().balanceUgx)
             && incoming().commissionEarnedUgx == existing().commissionEarnedUgx + (incoming().balanceUgx - existing().balanceUgx)
             && incoming().diff(existing()).affectedKeys().hasOnly(['balanceUgx', 'totalEarnedUgx', 'commissionEarnedUgx', 'updatedAt'])) ||
-          // Action 4: Receiving UGX Gift in World Room or Fan of the Week award (+500 UGX)
+          // Action 4: Receiving UGX Gift (World Room / Mirex TV 80% share up to 8,000 UGX) or Fan of the Week award
           (!isOwner(userId)
             && incoming().balanceUgx > existing().balanceUgx
-            && incoming().balanceUgx <= existing().balanceUgx + 5000
+            && incoming().balanceUgx <= existing().balanceUgx + 10000
             && incoming().totalEarnedUgx == existing().totalEarnedUgx + (incoming().balanceUgx - existing().balanceUgx)
             && incoming().diff(existing()).affectedKeys().hasOnly(['balanceUgx', 'totalEarnedUgx', 'updatedAt']))
         );
@@ -1094,6 +1224,154 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(entryId)
         && isValidPromHistory(incoming(), entryId)
         && incoming().paidAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Verified Admin Roles
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isOwner(uid);
+      allow list: if false;
+      allow write: if false;
+    }
+
+    // Mirex TV Short Vertical Videos
+    match /tv_videos/{videoId} {
+      allow get: if isSignedIn() && isValidId(videoId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(videoId)
+        && isValidMirexTVVideo(incoming(), videoId)
+        && incoming().creatorId == request.auth.uid
+        && incoming().viewsCount == 0
+        && incoming().likedByIds.size() == 0
+        && incoming().commentsCount == 0
+        && incoming().giftsUgxTotal == 0
+        && incoming().boostedUntil == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(videoId)
+        && isValidMirexTVVideo(incoming(), videoId)
+        && incoming().creatorId == existing().creatorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Self like/unlike toggle
+          (incoming().diff(existing()).affectedKeys().hasOnly(['likedByIds', 'updatedAt'])
+            && (
+              (incoming().likedByIds.size() == existing().likedByIds.size() + 1
+                && !(request.auth.uid in existing().likedByIds)
+                && request.auth.uid in incoming().likedByIds
+                && incoming().likedByIds.hasAll(existing().likedByIds)) ||
+              (incoming().likedByIds.size() == existing().likedByIds.size() - 1
+                && request.auth.uid in existing().likedByIds
+                && !(request.auth.uid in incoming().likedByIds)
+                && existing().likedByIds.hasAll(incoming().likedByIds))
+            )) ||
+          // Action 2: View count +1
+          (incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
+            && incoming().viewsCount == existing().viewsCount + 1) ||
+          // Action 3: Comment count +1
+          (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
+            && incoming().commentsCount == existing().commentsCount + 1) ||
+          // Action 4: Creator gift received counter (+500 / +5000 / +10000)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['giftsUgxTotal', 'updatedAt'])
+            && incoming().giftsUgxTotal > existing().giftsUgxTotal
+            && incoming().giftsUgxTotal <= existing().giftsUgxTotal + 10000) ||
+          // Action 5: Creator or Admin 24h paid boost
+          ((existing().creatorId == request.auth.uid || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['boostedUntil', 'boostPaymentRef', 'updatedAt'])
+            && 'boostPaymentRef' in incoming()
+            && incoming().boostPaymentRef.size() >= 6
+            && incoming().boostedUntil > existing().boostedUntil) ||
+          // Action 6: Creator or Admin caption/group edit
+          ((existing().creatorId == request.auth.uid || isAdmin())
+            && incoming().diff(existing()).affectedKeys().hasOnly(['caption', 'hashtags', 'groupId', 'groupTitle', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(videoId)
+        && (existing().creatorId == request.auth.uid || isAdmin());
+
+      match /comments/{commentId} {
+        allow get: if isSignedIn() && isValidId(videoId) && isValidId(commentId);
+        allow list: if isSignedIn() && isValidId(videoId);
+        allow create: if isVerified() && isValidId(videoId) && isValidId(commentId)
+          && isValidMirexTVComment(incoming(), videoId, commentId)
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isVerified() && isValidId(videoId) && isValidId(commentId)
+          && (existing().authorId == request.auth.uid || isAdmin());
+      }
+    }
+
+    // Mirex TV Creator Follows
+    match /tv_follows/{followId} {
+      allow get: if isSignedIn() && isValidId(followId);
+      allow list: if isSignedIn();
+      allow create: if isVerified() && isValidId(followId)
+        && isValidMirexTVFollow(incoming(), followId)
+        && incoming().followerUid == request.auth.uid
+        && incoming().targetUid != request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerified() && isValidId(followId)
+        && (existing().followerUid == request.auth.uid || isAdmin());
+    }
+
+    // Mirex TV Paid Creator Gifts (80% Creator / 20% Owner)
+    match /tv_gifts/{giftId} {
+      allow get: if isSignedIn() && isValidId(giftId)
+        && (existing().senderUid == request.auth.uid || existing().creatorUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.senderUid == request.auth.uid || resource.data.creatorUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(giftId)
+        && isValidMirexTVGift(incoming(), giftId)
+        && incoming().senderUid == request.auth.uid
+        && incoming().creatorShareUgx == (incoming().amountUgx * 4) / 5
+        && incoming().ownerShareUgx == incoming().amountUgx - incoming().creatorShareUgx
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Mirex TV Sponsored Ads (Managed by Owner mirexapp2@gmail.com)
+    match /tv_ads/{adId} {
+      allow get: if isSignedIn() && isValidId(adId);
+      allow list: if isSignedIn();
+      allow create: if isAdmin() && isValidId(adId)
+        && isValidMirexTVAd(incoming(), adId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isAdmin() && isValidId(adId)
+        && isValidMirexTVAd(incoming(), adId)
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(adId);
+    }
+
+    // Mirex TV Safety Reports
+    match /tv_reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId)
+        && (existing().reporterUid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.reporterUid == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(reportId)
+        && isValidMirexTVReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().creatorUid != request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // Owner Revenue Ledger (Mukisa Samuel - mirexapp2@gmail.com)
+    match /tv_owner_ledger/{entryId} {
+      allow get: if isSignedIn() && isValidId(entryId)
+        && (existing().fromUid == request.auth.uid || isAdmin());
+      allow list: if isAdmin() || (isSignedIn() && resource.data.fromUid == request.auth.uid);
+      allow create: if isVerified() && isValidId(entryId)
+        && isValidOwnerLedgerEntry(incoming(), entryId)
+        && incoming().fromUid == request.auth.uid
+        && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
   }

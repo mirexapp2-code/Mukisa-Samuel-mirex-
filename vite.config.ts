@@ -46,6 +46,22 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          share_target: {
+            action: '/share-target',
+            method: 'POST',
+            enctype: 'multipart/form-data',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+              files: [
+                {
+                  name: 'media',
+                  accept: ['video/*', 'image/*'],
+                },
+              ],
+            },
+          },
         },
         workbox: {
           importScripts: ['/push-sw.js'],
