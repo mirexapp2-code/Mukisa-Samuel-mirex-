@@ -52,6 +52,7 @@ import {
 import { Avatar } from './Avatar';
 import { VideoUploadModal } from './VideoUploadModal';
 import { ShareToMirexModal } from './ShareToMirexModal';
+import { useResolvedMediaUrl } from '../lib/videoMedia';
 
 type FeedSlideItem =
   | { kind: 'video'; id: string; video: MirexTVVideo }
@@ -109,6 +110,7 @@ interface MirexTVViewProps {
     musicPreviewUrl: string;
     trimStartSec: number;
     trimEndSec: number;
+    onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void;
   }) => Promise<MirexTVVideo>;
   onAlsoPostStatus: (input: {
     type: 'image' | 'text';
@@ -162,6 +164,18 @@ function formatCompactCount(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
   return String(n);
+}
+
+function ResolvedVideo({
+  rawSrc,
+  videoRef,
+  ...rest
+}: React.VideoHTMLAttributes<HTMLVideoElement> & {
+  rawSrc: string;
+  videoRef?: (el: HTMLVideoElement | null) => void;
+}) {
+  const src = useResolvedMediaUrl(rawSrc);
+  return <video ref={videoRef} src={src || undefined} {...rest} />;
 }
 
 export function MirexTVView({
@@ -226,6 +240,7 @@ export function MirexTVView({
   const [reportTargetVideo, setReportTargetVideo] = useState<MirexTVVideo | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [adminPanelOpen, setAdminPanelOpen] = useState(false);
+  const [justPublishedVideoId, setJustPublishedVideoId] = useState<string | null>(null);
 
   // Floating double-tap hearts & celebratory gift overlay
   const [heartBursts, setHeartBursts] = useState<Array<{ id: number; x: number; y: number }>>([]);
@@ -305,6 +320,22 @@ export function MirexTVView({
       setActiveSlideIndex(idx);
     }
   }, [initialVideoId, slides.length]);
+
+  // Immediately jump to newly uploaded video in Video Feed
+  useEffect(() => {
+    if (!justPublishedVideoId || slides.length === 0) return;
+    const idx = slides.findIndex(
+      (s) => s.kind === 'video' && s.video.id === justPublishedVideoId
+    );
+    if (idx >= 0) {
+      setActiveSlideIndex(idx);
+      setPausedByTapId(null);
+      window.requestAnimationFrame(() => {
+        slideRefs.current[idx]?.scrollIntoView({ behavior: 'auto' });
+      });
+      setJustPublishedVideoId(null);
+    }
+  }, [justPublishedVideoId, slides]);
 
   // Observe visible slide
   useEffect(() => {
@@ -732,11 +763,11 @@ export function MirexTVView({
                   className="snap-start h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
                 >
                   {ad.mediaType === 'video' ? (
-                    <video
-                      ref={(el) => {
+                    <ResolvedVideo
+                      videoRef={(el) => {
                         videoRefs.current[slide.id] = el;
                       }}
-                      src={ad.mediaUrl}
+                      rawSrc={ad.mediaUrl}
                       loop
                       playsInline
                       muted={isMuted}
@@ -800,11 +831,11 @@ export function MirexTVView({
                   onClick={(e) => handleVideoSurfaceTap(e, slide.id, video)}
                   className="absolute inset-0 flex items-center justify-center cursor-pointer"
                 >
-                  <video
-                    ref={(el) => {
+                  <ResolvedVideo
+                    videoRef={(el) => {
                       videoRefs.current[slide.id] = el;
                     }}
-                    src={video.videoUrl}
+                    rawSrc={video.videoUrl}
                     poster={video.thumbnailUrl || undefined}
                     loop
                     playsInline
@@ -1107,7 +1138,12 @@ export function MirexTVView({
         initialVideoFile={pendingUploadFile}
         initialCaption={pendingUploadCaption}
         onPublish={async (input) => {
-          await onPublishVideo(input);
+          const created = await onPublishVideo(input);
+          setFeedMode('foryou');
+          setHashtagFilter('');
+          if (created?.id) {
+            setJustPublishedVideoId(created.id);
+          }
         }}
         onAlsoPostStatus={onAlsoPostStatus}
       />
@@ -1688,8 +1724,8 @@ export function MirexTVView({
                           className="w-full h-full object-cover"
                         />
                       ) : (
-                        <video
-                          src={v.videoUrl}
+                        <ResolvedVideo
+                          rawSrc={v.videoUrl}
                           muted
                           className="w-full h-full object-cover"
                         />

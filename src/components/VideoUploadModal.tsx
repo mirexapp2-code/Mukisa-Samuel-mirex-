@@ -19,6 +19,12 @@ import {
 import { BUILTIN_MUSIC_CATALOG, type BuiltinMusicTrack } from '../data/ugandanMusicFallback';
 import type { DiscoverableGroup } from '../types/mirex';
 import { extractVideoThumbnail } from '../hooks/useMirexTV';
+import {
+  formatFileSizeMB,
+  MAX_TV_DURATION_SEC,
+  MAX_TV_VIDEO_BYTES,
+  MAX_TV_VIDEO_MB,
+} from '../lib/videoMedia';
 
 interface VideoUploadModalProps {
   open: boolean;
@@ -43,6 +49,7 @@ interface VideoUploadModalProps {
     musicPreviewUrl: string;
     trimStartSec: number;
     trimEndSec: number;
+    onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void;
   }) => Promise<void>;
   onAlsoPostStatus?: (input: {
     type: 'image' | 'text';
@@ -123,6 +130,7 @@ export function VideoUploadModal({
     'none' | 'filters' | 'speed' | 'text' | 'trim'
   >('none');
   const [publishing, setPublishing] = useState(false);
+  const [uploadProgressLabel, setUploadProgressLabel] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -181,6 +189,7 @@ export function VideoUploadModal({
       setActiveEditorTool('none');
       setAlsoPostStatus(false);
       setErrorMsg(null);
+      setUploadProgressLabel('');
       setPublishing(false);
       return;
     }
@@ -319,12 +328,11 @@ export function VideoUploadModal({
 
   const handleGalleryFile = (file?: File | null) => {
     if (!file) return;
-    if (!file.type.startsWith('video/')) {
-      setErrorMsg('Please select a video file (MP4, WebM, MOV).');
-      return;
-    }
-    if (file.size > 45 * 1024 * 1024) {
-      setErrorMsg('Video is larger than 45 MB. Trim or choose a shorter clip.');
+    const isVideoMime =
+      file.type.startsWith('video/') ||
+      /\.(mp4|webm|mov|m4v|3gp|mkv|ogv)$/i.test(file.name || '');
+    if (!isVideoMime) {
+      setErrorMsg('Please select a video file (MP4, WebM, MOV, 3GP, MKV).');
       return;
     }
     if (previewUrl) URL.revokeObjectURL(previewUrl);
@@ -352,6 +360,11 @@ export function VideoUploadModal({
     if (!mediaBlob || publishing) return;
     setErrorMsg(null);
     setPublishing(true);
+    setUploadProgressLabel(
+      mediaBlob.size > MAX_TV_VIDEO_BYTES
+        ? 'Auto-compressing video under 100 MB...'
+        : 'Uploading to Mirex TV...'
+    );
     try {
       const grp = allGroups.find((g) => g.id === selectedGroupId);
       await onPublish({
@@ -370,6 +383,15 @@ export function VideoUploadModal({
         musicPreviewUrl: selectedMusic?.previewUrl || '',
         trimStartSec,
         trimEndSec,
+        onProgress: (stage, pct) => {
+          if (stage === 'compressing') {
+            setUploadProgressLabel(`Auto-compressing... ${pct}%`);
+          } else if (stage === 'uploading') {
+            setUploadProgressLabel(`Uploading video... ${pct}%`);
+          } else {
+            setUploadProgressLabel('Saving to Mirex TV...');
+          }
+        },
       });
 
       if (alsoPostStatus && onAlsoPostStatus) {
@@ -393,6 +415,7 @@ export function VideoUploadModal({
       setErrorMsg(err instanceof Error ? err.message : 'Failed to publish video.');
     } finally {
       setPublishing(false);
+      setUploadProgressLabel('');
     }
   };
 
@@ -428,7 +451,7 @@ export function VideoUploadModal({
             {step === 'source' ? 'Record or Pick Video' : 'Edit & Post to Mirex TV'}
           </p>
           <p className="text-[11px] text-white/60">
-            Max duration: {DURATION_OPTIONS.find((d) => d.sec === durationLimitSec)?.label}
+            Max {DURATION_OPTIONS.find((d) => d.sec === durationLimitSec)?.label} · Up to {MAX_TV_VIDEO_MB} MB
           </p>
         </div>
 
@@ -577,11 +600,16 @@ export function VideoUploadModal({
                 muted={Boolean(selectedMusic) && !previewMusicMuted}
                 style={{ filter: filterCss }}
                 onLoadedMetadata={(e) => {
-                  const dur = Math.round(e.currentTarget.duration || 30);
-                  const bounded = Math.max(1, Math.min(180, dur));
+                  const rawDur = Number(e.currentTarget.duration || 30);
+                  const bounded = Math.max(1, Math.min(MAX_TV_DURATION_SEC, Math.round(rawDur)));
                   setVideoDurationSec(bounded);
                   setTrimStartSec(0);
-                  setTrimEndSec(Math.min(bounded, durationLimitSec));
+                  setTrimEndSec(bounded);
+                  if (bounded > durationLimitSec) {
+                    const nextTier: 15 | 30 | 60 | 180 =
+                      bounded <= 15 ? 15 : bounded <= 30 ? 30 : bounded <= 60 ? 60 : 180;
+                    setDurationLimitSec(nextTier);
+                  }
                 }}
                 onTimeUpdate={(e) => {
                   const el = e.currentTarget;
@@ -839,6 +867,19 @@ export function VideoUploadModal({
               </label>
             )}
 
+            {mediaBlob && (
+              <div className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-[11.5px] text-white/80 flex items-center justify-between gap-2">
+                <span>
+                  Size: <strong className="text-white">{formatFileSizeMB(mediaBlob.size)}</strong> (Limit: {MAX_TV_VIDEO_MB} MB · 3m max)
+                </span>
+                {mediaBlob.size > MAX_TV_VIDEO_BYTES && (
+                  <span className="text-amber-300 font-bold">
+                    Auto-compresses &le;{MAX_TV_VIDEO_MB} MB
+                  </span>
+                )}
+              </div>
+            )}
+
             {errorMsg && (
               <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-xs text-rose-200">
                 {errorMsg}
@@ -852,7 +893,7 @@ export function VideoUploadModal({
               className="w-full py-3.5 rounded-2xl bg-[#25D366] hover:brightness-95 text-[#052814] font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-              <span>{publishing ? 'Uploading Video...' : 'Post to Mirex TV'}</span>
+              <span>{publishing ? uploadProgressLabel || 'Uploading Video...' : 'Post to Mirex TV'}</span>
             </button>
           </div>
         </div>

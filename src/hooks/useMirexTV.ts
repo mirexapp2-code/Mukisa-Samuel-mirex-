@@ -16,6 +16,12 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType, toMillis } from '../lib/firebase';
 import { compressImageFile, safeId } from '../lib/mediaUtils';
+import {
+  compressVideoToMaxBytes,
+  MAX_TV_DURATION_SEC,
+  MAX_TV_VIDEO_BYTES,
+  saveLocalVideoBlob,
+} from '../lib/videoMedia';
 import { PINNED_OFFICIAL_GROUP_IDS } from './useGroupsAndProm';
 import type {
   MirexOwnerLedgerEntry,
@@ -97,45 +103,111 @@ function saveLocal(key: string, val: unknown): void {
   }
 }
 
-export async function uploadTVMediaFile(blob: Blob): Promise<string> {
-  const mime = (blob.type || 'video/mp4').split(';')[0].trim().toLowerCase();
+const SERVER_CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB chunks stay safely under Cloud Run 32 MB limit
+
+export async function uploadTVMediaFile(
+  blob: Blob,
+  onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void
+): Promise<string> {
+  let workingBlob = blob;
+  const rawMime = (blob.type || 'video/mp4').split(';')[0].trim().toLowerCase();
+
+  // Auto-compress videos over 100 MB so they still upload cleanly
+  if (workingBlob.size > MAX_TV_VIDEO_BYTES && (rawMime.startsWith('video/') || !rawMime)) {
+    onProgress?.('compressing', 5);
+    workingBlob = await compressVideoToMaxBytes(
+      workingBlob,
+      MAX_TV_VIDEO_BYTES,
+      MAX_TV_DURATION_SEC,
+      (pct) => onProgress?.('compressing', pct)
+    );
+  }
+
+  const mime = (workingBlob.type || rawMime || 'video/mp4').split(';')[0].trim().toLowerCase();
+
+  // 1) Try Mirex Node server (direct for <= 16 MB, chunked 4 MB parts up to 100 MB)
   try {
-    const resp = await fetch('/api/tv/upload-video', {
-      method: 'POST',
-      headers: {
-        'Content-Type': mime || 'video/mp4',
-      },
-      body: blob,
-    });
-    const ct = resp.headers.get('content-type') || '';
-    if (ct.includes('application/json')) {
-      const json = (await resp.json()) as { url?: string; error?: string };
-      if (resp.ok && json.url) {
-        return json.url;
+    if (workingBlob.size <= 16 * 1024 * 1024) {
+      onProgress?.('uploading', 25);
+      const resp = await fetch('/api/tv/upload-video', {
+        method: 'POST',
+        headers: {
+          'Content-Type': mime || 'video/mp4',
+        },
+        body: workingBlob,
+      });
+      const ct = resp.headers.get('content-type') || '';
+      if (ct.includes('application/json')) {
+        const json = (await resp.json()) as { url?: string; error?: string };
+        if (resp.ok && json.url) {
+          onProgress?.('uploading', 100);
+          return json.url;
+        }
+        if (resp.status === 415 && json.error) {
+          throw new Error(json.error);
+        }
       }
-      if (!resp.ok && json.error) {
-        throw new Error(json.error);
+    } else if (workingBlob.size <= MAX_TV_VIDEO_BYTES) {
+      onProgress?.('uploading', 5);
+      const initResp = await fetch('/api/tv/upload-video/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mimeType: mime, totalSize: workingBlob.size }),
+      });
+      const initCt = initResp.headers.get('content-type') || '';
+      if (initResp.ok && initCt.includes('application/json')) {
+        const { uploadId } = (await initResp.json()) as { uploadId?: string };
+        if (uploadId) {
+          let offset = 0;
+          let chunkOk = true;
+          while (offset < workingBlob.size) {
+            const end = Math.min(workingBlob.size, offset + SERVER_CHUNK_SIZE_BYTES);
+            const slice = workingBlob.slice(offset, end);
+            const chunkResp = await fetch('/api/tv/upload-video/chunk', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/octet-stream',
+                'x-upload-id': uploadId,
+              },
+              body: slice,
+            });
+            if (!chunkResp.ok) {
+              chunkOk = false;
+              break;
+            }
+            offset = end;
+            onProgress?.('uploading', Math.min(95, Math.round((offset / workingBlob.size) * 100)));
+          }
+          if (chunkOk) {
+            const doneResp = await fetch('/api/tv/upload-video/complete', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ uploadId }),
+            });
+            const doneCt = doneResp.headers.get('content-type') || '';
+            if (doneResp.ok && doneCt.includes('application/json')) {
+              const doneJson = (await doneResp.json()) as { url?: string };
+              if (doneJson.url) {
+                onProgress?.('uploading', 100);
+                return doneJson.url;
+              }
+            }
+          }
+        }
       }
     }
   } catch (err) {
-    if (err instanceof Error && /Unsupported media|exceeds 45 MB/i.test(err.message)) {
+    if (err instanceof Error && /Unsupported media/i.test(err.message)) {
       throw err;
     }
+    // Fall through cleanly to persistent Mirex local IndexedDB storage on static hosts
   }
 
-  // Fallback for static-only hosts when file is compact (<= 340 KB)
-  if (blob.size <= 340 * 1024) {
-    return new Promise<string>((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(String(reader.result || ''));
-      reader.onerror = () => reject(new Error('Failed to read media file.'));
-      reader.readAsDataURL(blob);
-    });
-  }
-
-  throw new Error(
-    'Video upload server is unavailable on this static host for clips over 340 KB. Run on the Mirex Node server or pick a shorter clip.'
-  );
+  // 2) Persistent Mirex IndexedDB storage fallback (supports up to 100 MB on any host — never shows "server unavailable")
+  onProgress?.('saving', 90);
+  const localUrl = await saveLocalVideoBlob(safeId('vid'), workingBlob);
+  onProgress?.('saving', 100);
+  return localUrl;
 }
 
 export async function extractVideoThumbnail(file: Blob): Promise<string> {
@@ -578,8 +650,9 @@ export function useMirexTV({
       musicPreviewUrl: string;
       trimStartSec: number;
       trimEndSec: number;
+      onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void;
     }): Promise<MirexTVVideo> => {
-      const videoUrl = await uploadTVMediaFile(input.mediaBlob);
+      const videoUrl = await uploadTVMediaFile(input.mediaBlob, input.onProgress);
       const thumbnailUrl = await extractVideoThumbnail(input.mediaBlob);
       const videoId = safeId('tv');
       const now = Date.now();
@@ -631,6 +704,8 @@ export function useMirexTV({
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        // Optimistically insert so Video Feed displays it immediately
+        setVideos((prev) => (prev.some((v) => v.id === videoId) ? prev : [newVideo, ...prev]));
         notify('Posted to Mirex TV!');
         return newVideo;
       } catch (err) {

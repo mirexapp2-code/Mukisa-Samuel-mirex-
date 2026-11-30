@@ -257,12 +257,16 @@ async function startServer() {
   const app = express();
   const TV_UPLOADS_DIR = path.resolve(__dirname, 'uploads', 'tv_videos');
   fs.mkdirSync(TV_UPLOADS_DIR, { recursive: true });
+  const MAX_TV_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
 
   const TV_MIME_TO_EXT: Record<string, string> = {
     'video/mp4': 'mp4',
+    'video/x-m4v': 'mp4',
     'video/webm': 'webm',
     'video/quicktime': 'mov',
     'video/ogg': 'ogv',
+    'video/3gpp': '3gp',
+    'video/x-matroska': 'mkv',
     'image/jpeg': 'jpg',
     'image/jpg': 'jpg',
     'image/png': 'png',
@@ -274,26 +278,159 @@ async function startServer() {
     webm: 'video/webm',
     mov: 'video/quicktime',
     ogv: 'video/ogg',
+    '3gp': 'video/3gpp',
+    mkv: 'video/x-matroska',
     jpg: 'image/jpeg',
     png: 'image/png',
     webp: 'image/webp',
   };
 
+  const tvChunkSessions = new Map<
+    string,
+    { tempPath: string; ext: string; mimeType: string; totalBytes: number; createdAt: number }
+  >();
+
+  app.post(
+    '/api/tv/upload-video/init',
+    express.json({ limit: '1mb' }),
+    async (req: Request, res: Response) => {
+      const mime = String((req.body as { mimeType?: string })?.mimeType || 'video/mp4')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const totalSize = Number((req.body as { totalSize?: number })?.totalSize || 0);
+      const ext = TV_MIME_TO_EXT[mime] || (mime.startsWith('video/') ? 'mp4' : '');
+      if (!ext) {
+        res.status(415).json({
+          error: 'Unsupported media format. Upload MP4, WebM, MOV, 3GP, MKV, JPG, PNG, or WebP.',
+        });
+        return;
+      }
+      if (totalSize > MAX_TV_UPLOAD_BYTES) {
+        res.status(413).json({ error: 'Media exceeds 100 MB limit.' });
+        return;
+      }
+
+      // Clean up stale incomplete uploads older than 30 minutes
+      const now = Date.now();
+      for (const [id, sess] of tvChunkSessions.entries()) {
+        if (now - sess.createdAt > 30 * 60 * 1000) {
+          tvChunkSessions.delete(id);
+          void fs.promises.unlink(sess.tempPath).catch(() => {});
+        }
+      }
+
+      const uploadId = crypto.randomUUID();
+      const tempPath = path.resolve(TV_UPLOADS_DIR, `.tmp_${uploadId}.${ext}`);
+      if (!tempPath.startsWith(TV_UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload path.' });
+        return;
+      }
+
+      try {
+        await fs.promises.writeFile(tempPath, Buffer.alloc(0));
+        tvChunkSessions.set(uploadId, {
+          tempPath,
+          ext,
+          mimeType: mime,
+          totalBytes: 0,
+          createdAt: now,
+        });
+        res.json({ uploadId, maxBytes: MAX_TV_UPLOAD_BYTES });
+      } catch {
+        res.status(500).json({ error: 'Failed to initialize video upload session.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tv/upload-video/chunk',
+    express.raw({
+      type: '*/*',
+      limit: '8mb',
+    }),
+    async (req: Request, res: Response) => {
+      const uploadId = String(req.headers['x-upload-id'] || '').trim();
+      const session = /^[a-f0-9-]+$/i.test(uploadId) ? tvChunkSessions.get(uploadId) : undefined;
+      if (!session) {
+        res.status(404).json({ error: 'Upload session expired or not found.' });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Empty upload chunk.' });
+        return;
+      }
+      if (session.totalBytes + req.body.length > MAX_TV_UPLOAD_BYTES) {
+        tvChunkSessions.delete(uploadId);
+        void fs.promises.unlink(session.tempPath).catch(() => {});
+        res.status(413).json({ error: 'Media exceeds 100 MB limit.' });
+        return;
+      }
+
+      try {
+        await fs.promises.appendFile(session.tempPath, req.body);
+        session.totalBytes += req.body.length;
+        res.json({ receivedBytes: session.totalBytes });
+      } catch {
+        res.status(500).json({ error: 'Failed to append video chunk.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/tv/upload-video/complete',
+    express.json({ limit: '1mb' }),
+    async (req: Request, res: Response) => {
+      const uploadId = String((req.body as { uploadId?: string })?.uploadId || '').trim();
+      const session = /^[a-f0-9-]+$/i.test(uploadId) ? tvChunkSessions.get(uploadId) : undefined;
+      if (!session) {
+        res.status(404).json({ error: 'Upload session not found.' });
+        return;
+      }
+      tvChunkSessions.delete(uploadId);
+
+      if (session.totalBytes <= 0) {
+        void fs.promises.unlink(session.tempPath).catch(() => {});
+        res.status(400).json({ error: 'Empty video upload.' });
+        return;
+      }
+
+      const finalFilename = `${crypto.randomUUID()}.${session.ext}`;
+      const finalPath = path.resolve(TV_UPLOADS_DIR, finalFilename);
+      if (!finalPath.startsWith(TV_UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Invalid upload path.' });
+        return;
+      }
+
+      try {
+        await fs.promises.rename(session.tempPath, finalPath);
+        res.json({
+          url: `/uploads/tv_videos/${finalFilename}`,
+          sizeBytes: session.totalBytes,
+          mimeType: session.mimeType,
+        });
+      } catch {
+        void fs.promises.unlink(session.tempPath).catch(() => {});
+        res.status(500).json({ error: 'Failed to finalize uploaded video.' });
+      }
+    }
+  );
+
   app.post(
     '/api/tv/upload-video',
     express.raw({
       type: ['video/*', 'image/*', 'application/octet-stream'],
-      limit: '45mb',
+      limit: '105mb',
     }),
     async (req: Request, res: Response) => {
       const mime = String(req.headers['content-type'] || '')
         .split(';')[0]
         .trim()
         .toLowerCase();
-      const ext = TV_MIME_TO_EXT[mime];
+      const ext = TV_MIME_TO_EXT[mime] || (mime.startsWith('video/') ? 'mp4' : '');
       if (!ext) {
         res.status(415).json({
-          error: 'Unsupported media format. Upload MP4, WebM, MOV, JPG, PNG, or WebP.',
+          error: 'Unsupported media format. Upload MP4, WebM, MOV, 3GP, MKV, JPG, PNG, or WebP.',
         });
         return;
       }
@@ -301,8 +438,8 @@ async function startServer() {
         res.status(400).json({ error: 'Empty media upload body.' });
         return;
       }
-      if (req.body.length > 45 * 1024 * 1024) {
-        res.status(413).json({ error: 'Media exceeds 45 MB limit.' });
+      if (req.body.length > MAX_TV_UPLOAD_BYTES) {
+        res.status(413).json({ error: 'Media exceeds 100 MB limit.' });
         return;
       }
 
@@ -328,7 +465,7 @@ async function startServer() {
 
   app.get('/uploads/tv_videos/:filename', async (req: Request, res: Response) => {
     const rawName = String(req.params.filename || '').trim();
-    const match = /^([a-f0-9-]+)\.(mp4|webm|mov|ogv|jpg|png|webp)$/i.exec(rawName);
+    const match = /^([a-f0-9-]+)\.(mp4|webm|mov|ogv|3gp|mkv|jpg|png|webp)$/i.exec(rawName);
     if (!match) {
       res.status(400).json({ error: 'Invalid media filename.' });
       return;
