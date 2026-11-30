@@ -17,7 +17,6 @@ export type ActiveTab =
   | 'updates'
   | 'communities'
   | 'calls'
-  | 'media'
   | 'football'
   | 'worldroom';
 

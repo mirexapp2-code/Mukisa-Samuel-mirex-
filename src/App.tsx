@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CircleDot,
-  Globe,
   Image as ImageIcon,
   Lock,
   MessageCircle,
@@ -17,7 +16,6 @@ import {
   X,
 } from 'lucide-react';
 import { LiveChatView } from './components/LiveChatView';
-import { MediaHubView } from './components/MediaHubView';
 import { MusicCatalogView } from './components/MusicCatalogView';
 import { FootballHubView } from './components/FootballHubView';
 import { WorldRoomView } from './components/WorldRoomView';
@@ -403,7 +401,6 @@ function MirexApp() {
     { id: 'updates', label: 'Updates', icon: CircleDot },
     { id: 'communities', label: 'Communities', icon: Users },
     { id: 'calls', label: 'Calls', icon: Phone },
-    { id: 'media', label: 'Media Hub', icon: Globe },
     { id: 'football', label: 'Football', icon: Trophy },
     { id: 'worldroom', label: 'World Room', icon: Sparkles },
   ];
@@ -538,7 +535,7 @@ function MirexApp() {
             onOpenAuthModal={() => setAuthModalOpen(true)}
             onUpdateGuestName={(name) => void store.updateProfile({ displayName: name })}
             onNotify={store.notify}
-            onOpenMusic={() => setActiveTab('media')}
+            onOpenMusic={() => setActiveTab('music')}
           />
         );
       case 'updates':
@@ -658,17 +655,6 @@ function MirexApp() {
         );
       case 'music':
         return <MusicCatalogView onOpenProfile={() => setOverlayView('profile')} />;
-      case 'media':
-        return (
-          <MediaHubView
-            onOpenProfile={() => setOverlayView('profile')}
-            onOpenMirexAI={(prompt) => openMirexAI(prompt)}
-            officialGroups={groupsAndProm.officialGroups}
-            conversations={store.conversations}
-            messagesByConv={store.messagesByConv}
-            onJoinDiscoverableGroup={handleJoinDiscoverableGroup}
-          />
-        );
       case 'worldroom':
         return (
           <WorldRoomView
@@ -916,8 +902,7 @@ function MirexApp() {
                       item.id === 'football' ||
                       item.id === 'worldroom' ||
                       item.id === 'livechat' ||
-                      item.id === 'music' ||
-                      item.id === 'media'
+                      item.id === 'music'
                     ) {
                       store.setActiveConvId('');
                     }
@@ -1005,8 +990,7 @@ function MirexApp() {
           (activeTab === 'football' ||
             activeTab === 'worldroom' ||
             activeTab === 'livechat' ||
-            activeTab === 'music' ||
-            activeTab === 'media') &&
+            activeTab === 'music') &&
           !activeConversation
             ? 'flex-1 min-w-0'
             : 'w-full lg:w-[390px] xl:w-[420px] lg:border-r border-black/8 dark:border-white/10 shrink-0'
@@ -1021,7 +1005,7 @@ function MirexApp() {
         {overlayView === null && (
           <nav
             aria-label="Primary navigation"
-            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-9 items-center px-0.5 shrink-0"
+            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-8 items-center px-0.5 shrink-0"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -1036,8 +1020,7 @@ function MirexApp() {
                       item.id === 'football' ||
                       item.id === 'worldroom' ||
                       item.id === 'livechat' ||
-                      item.id === 'music' ||
-                      item.id === 'media'
+                      item.id === 'music'
                     ) {
                       store.setActiveConvId('');
                     }
@@ -1083,8 +1066,7 @@ function MirexApp() {
                 (activeTab === 'football' ||
                   activeTab === 'worldroom' ||
                   activeTab === 'livechat' ||
-                  activeTab === 'music' ||
-                  activeTab === 'media')
+                  activeTab === 'music')
             ? 'hidden'
             : 'hidden lg:flex'
         }`}
@@ -1194,7 +1176,7 @@ function MirexApp() {
             onClaimPromCrownAfterPayment={groupsAndProm.claimPromCrownAfterPayment}
             onOpenMusic={() => {
               store.setActiveConvId('');
-              setActiveTab('media');
+              setActiveTab('music');
             }}
             onNotify={store.notify}
           />
