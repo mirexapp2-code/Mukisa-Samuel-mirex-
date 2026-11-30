@@ -712,7 +712,7 @@ export function StatusView({
               }`}
             >
               <Video className="w-3.5 h-3.5 text-[#25D366]" />
-              <span>Videos · Mirex Vibes</span>
+              <span>Mirex Vibes</span>
               {mirexTVVideoCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-[#25D366] text-[#052814] text-[10px] font-extrabold leading-none">
                   {mirexTVVideoCount}
@@ -1238,7 +1238,7 @@ export function StatusView({
                   className="px-3.5 py-1.5 rounded-full bg-[#090B0E] text-[#25D366] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
                 >
                   <Play className="w-3 h-3 fill-current" />
-                  <span>Open Mirex TV</span>
+                  <span>Open Mirex Vibes</span>
                 </button>
               )}
             </div>

@@ -1203,7 +1203,7 @@ function MirexApp() {
         {overlayView === null && (
           <nav
             aria-label="Primary navigation"
-            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 grid grid-cols-8 items-center px-0.5 shrink-0"
+            className="lg:hidden h-[68px] bg-white dark:bg-[#111B21] border-t border-black/8 dark:border-white/10 flex items-center overflow-x-auto no-scrollbar px-2 gap-2 shrink-0"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -1223,7 +1223,7 @@ function MirexApp() {
                       store.setActiveConvId('');
                     }
                   }}
-                  className="relative flex flex-col items-center justify-center h-full gap-1 cursor-pointer min-w-0 px-0.5"
+                  className="relative flex flex-col items-center justify-center h-full gap-1 cursor-pointer shrink-0 min-w-[56px] px-1"
                 >
                   <div
                     className={`relative px-2 py-1.5 rounded-full transition-colors flex items-center justify-center ${

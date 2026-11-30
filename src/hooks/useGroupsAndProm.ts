@@ -324,79 +324,94 @@ export function useGroupsAndProm({
       const convRef = doc(db, 'conversations', convId);
       const memberRef = doc(db, 'conversations', convId, 'members', currentUid);
 
-      await runTransaction(db, async (tx) => {
-        const groupSnap = await tx.get(groupRef);
-        const convSnap = await tx.get(convRef);
-        const memberSnap = await tx.get(memberRef);
+      try {
+        await runTransaction(db, async (tx) => {
+          const groupSnap = await tx.get(groupRef);
+          const convSnap = await tx.get(convRef);
+          const memberSnap = await tx.get(memberRef);
 
-        if (!groupSnap.exists()) {
-          tx.set(groupRef, {
-            id: group.id,
-            conversationId: convId,
-            title: group.title.slice(0, 100),
-            description: (group.description || '').slice(0, 300),
-            photoUrl: (group.photoUrl || '').slice(0, 300000),
-            category: group.category,
-            groupKind: group.groupKind,
-            teamId: group.teamId || '',
-            creatorId: group.category === 'official' ? 'mirex_official' : currentUid,
-            creatorName: group.creatorName || userPublic.displayName.slice(0, 80),
-            memberIds: [currentUid],
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          const existingMembers: string[] = Array.isArray(groupSnap.data().memberIds)
-            ? groupSnap.data().memberIds
-            : [];
-          if (!existingMembers.includes(currentUid)) {
-            tx.update(groupRef, {
-              memberIds: [...existingMembers, currentUid],
+          if (!groupSnap.exists()) {
+            tx.set(groupRef, {
+              id: group.id,
+              conversationId: convId,
+              title: group.title.slice(0, 100),
+              description: (group.description || '').slice(0, 300),
+              photoUrl: (group.photoUrl || '').slice(0, 300000),
+              category: group.category,
+              groupKind: group.groupKind,
+              teamId: group.teamId || '',
+              creatorId: group.category === 'official' ? 'mirex_official' : currentUid,
+              creatorName: group.creatorName || userPublic.displayName.slice(0, 80),
+              memberIds: [currentUid],
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const existingMembers: string[] = Array.isArray(groupSnap.data().memberIds)
+              ? groupSnap.data().memberIds
+              : [];
+            if (!existingMembers.includes(currentUid)) {
+              tx.update(groupRef, {
+                memberIds: [...existingMembers, currentUid],
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+
+          if (!convSnap.exists()) {
+            tx.set(convRef, {
+              id: convId,
+              type: 'group',
+              title: group.title.slice(0, 100),
+              description: (group.description || '').slice(0, 300),
+              photoUrl: (group.photoUrl || '').slice(0, 300000),
+              creatorId: group.category === 'official' ? 'mirex_official' : currentUid,
+              participantIds: [currentUid],
+              adminIds: group.category === 'official' ? ['mirex_official', currentUid] : [currentUid],
+              lastMessageText: `Joined ${group.title}`,
+              lastMessageSenderId: currentUid,
+              lastMessageAt: serverTimestamp(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            const existingPids: string[] = Array.isArray(convSnap.data().participantIds)
+              ? convSnap.data().participantIds
+              : [];
+            if (!existingPids.includes(currentUid)) {
+              tx.update(convRef, {
+                participantIds: [...existingPids, currentUid],
+                updatedAt: serverTimestamp(),
+              });
+            }
+          }
+
+          if (!memberSnap.exists()) {
+            tx.set(memberRef, {
+              uid: currentUid,
+              displayName: userPublic.displayName.slice(0, 80),
+              photoUrl: userPublic.photoUrl.slice(0, 300000),
+              role: group.creatorId === currentUid ? 'admin' : 'member',
+              isTyping: false,
+              joinedAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
           }
-        }
-
-        if (!convSnap.exists()) {
-          tx.set(convRef, {
-            id: convId,
-            type: 'group',
-            title: group.title.slice(0, 100),
-            description: (group.description || '').slice(0, 300),
-            photoUrl: (group.photoUrl || '').slice(0, 300000),
-            creatorId: group.category === 'official' ? 'mirex_official' : currentUid,
-            participantIds: [currentUid],
-            adminIds: group.category === 'official' ? ['mirex_official', currentUid] : [currentUid],
-            lastMessageText: `Joined ${group.title}`,
-            lastMessageSenderId: currentUid,
-            lastMessageAt: serverTimestamp(),
-            createdAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        } else {
-          const existingPids: string[] = Array.isArray(convSnap.data().participantIds)
-            ? convSnap.data().participantIds
-            : [];
-          if (!existingPids.includes(currentUid)) {
-            tx.update(convRef, {
-              participantIds: [...existingPids, currentUid],
-              updatedAt: serverTimestamp(),
-            });
-          }
-        }
-
-        if (!memberSnap.exists()) {
-          tx.set(memberRef, {
-            uid: currentUid,
-            displayName: userPublic.displayName.slice(0, 80),
-            photoUrl: userPublic.photoUrl.slice(0, 300000),
-            role: group.creatorId === currentUid ? 'admin' : 'member',
-            isTyping: false,
-            joinedAt: serverTimestamp(),
-            updatedAt: serverTimestamp(),
-          });
-        }
-      });
+        });
+      } catch {
+        // Fallback to local state on any permission or network error so group always opens
+        const nextMap = { ...localGroups };
+        const existing = nextMap[group.id] || group;
+        const memberSet = new Set(existing.memberIds || []);
+        memberSet.add(currentUid);
+        nextMap[group.id] = {
+          ...existing,
+          memberIds: Array.from(memberSet),
+          updatedAt: Date.now(),
+        };
+        setLocalGroups(nextMap);
+        saveLocal(LOCAL_GROUPS_KEY, nextMap);
+      }
 
       onAfterJoinConversation?.(convId);
       return convId;
