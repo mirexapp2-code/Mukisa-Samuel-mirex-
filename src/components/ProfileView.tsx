@@ -107,6 +107,7 @@ export function ProfileView({
   const [phone, setPhone] = useState(userPrivate.phone);
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [showFirebaseSteps, setShowFirebaseSteps] = useState(false);
   const [showPalmStoreSteps, setShowPalmStoreSteps] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
@@ -146,10 +147,23 @@ export function ProfileView({
   const handleSaveText = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
+    setSaveError(null);
     try {
       await onUpdateProfile({ displayName, about, phone });
       setSavedNotice(true);
       setTimeout(() => setSavedNotice(false), 2000);
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : 'Failed to save profile.';
+      let friendly = raw;
+      if (raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw) as { error?: string };
+          if (parsed?.error) friendly = `Failed to save profile: ${parsed.error}`;
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+      setSaveError(friendly);
     } finally {
       setSaving(false);
     }
@@ -213,7 +227,7 @@ export function ProfileView({
         </button>
       </div>
 
-      <div className="p-4 space-y-4 max-w-xl w-full mx-auto">
+      <div className="p-4 pb-24 space-y-4 max-w-xl w-full mx-auto">
         {/* Account Connection Card */}
         <div className="bg-white dark:bg-[#111B21] rounded-2xl p-4 shadow-xs border border-black/5 dark:border-white/5 space-y-3">
           <div className="flex items-center justify-between gap-3">
@@ -403,10 +417,19 @@ export function ProfileView({
             </div>
           </div>
 
+          {saveError && (
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/25 text-xs font-medium text-rose-600 dark:text-rose-400"
+            >
+              {saveError}
+            </div>
+          )}
+
           <div className="flex justify-end">
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || !displayName.trim()}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#008069] text-white text-xs font-semibold hover:bg-[#075E54] disabled:opacity-50 cursor-pointer"
             >
               {savedNotice ? (

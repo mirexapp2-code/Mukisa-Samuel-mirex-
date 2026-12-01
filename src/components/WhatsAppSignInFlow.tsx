@@ -131,7 +131,9 @@ export function WhatsAppSignInFlow({
   const [password, setPassword] = useState('');
 
   // Profile info step state
-  const [profileName, setProfileName] = useState(userPublic.displayName);
+  const [profileName, setProfileName] = useState(
+    userPublic.displayName === 'You (Mirex)' ? '' : userPublic.displayName
+  );
   const [profilePhone, setProfilePhone] = useState(userPrivate.phone);
   const [profilePhoto, setProfilePhoto] = useState(userPublic.photoUrl);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -143,16 +145,46 @@ export function WhatsAppSignInFlow({
 
   const otpInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
+  const profileScrollRef = useRef<HTMLDivElement | null>(null);
+  const continueBtnRef = useRef<HTMLButtonElement | null>(null);
+  const nameEditedRef = useRef(false);
+  const phoneEditedRef = useRef(false);
+  const photoEditedRef = useRef(false);
 
   useEffect(() => {
     if (isCloudMode) {
-      setProfileName(
-        userPublic.displayName === 'You (Mirex)' ? 'Mirex User' : userPublic.displayName
-      );
-      setProfilePhone(userPrivate.phone || '');
-      setProfilePhoto(userPublic.photoUrl || '');
+      if (!nameEditedRef.current) {
+        const nextDisplay =
+          userPublic.displayName === 'You (Mirex)' ? '' : userPublic.displayName;
+        if (nextDisplay) {
+          setProfileName(nextDisplay);
+        }
+      }
+      if (!phoneEditedRef.current && userPrivate.phone) {
+        setProfilePhone(userPrivate.phone);
+      }
+      if (!photoEditedRef.current && userPublic.photoUrl) {
+        setProfilePhoto(userPublic.photoUrl);
+      }
     }
   }, [isCloudMode, userPublic.displayName, userPublic.photoUrl, userPrivate.phone]);
+
+  useEffect(() => {
+    if (step !== 'profile_setup') return;
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const handleViewportResize = () => {
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && profileScrollRef.current?.contains(activeEl)) {
+        window.setTimeout(() => {
+          activeEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          continueBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 120);
+      }
+    };
+    vv.addEventListener('resize', handleViewportResize);
+    return () => vv.removeEventListener('resize', handleViewportResize);
+  }, [step]);
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -297,30 +329,73 @@ export function WhatsAppSignInFlow({
     e.target.value = '';
     if (!file) return;
     const compressed = await compressImageFile(file, 512, 160000);
+    photoEditedRef.current = true;
     setProfilePhoto(compressed);
+  };
+
+  const formatProfileSaveError = (err: unknown): string => {
+    if (err instanceof Error) {
+      const raw = err.message || '';
+      if (raw.startsWith('{')) {
+        try {
+          const parsed = JSON.parse(raw) as { error?: string };
+          if (parsed?.error) {
+            return `Failed to save profile: ${parsed.error}`;
+          }
+        } catch {
+          // Ignore malformed JSON
+        }
+      }
+      if (raw.trim()) return raw;
+    }
+    return 'Failed to save your profile to Firebase. Please check your connection and try again.';
+  };
+
+  const handleProfileInputFocus = (e: React.FocusEvent<HTMLInputElement>) => {
+    const target = e.currentTarget;
+    window.setTimeout(() => {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      continueBtnRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }, 240);
   };
 
   const handleFinishProfileSetup = async (e: React.FormEvent) => {
     e.preventDefault();
+    const trimmedName = profileName.trim();
+    if (!trimmedName) {
+      setErrorMsg('Please enter your name to continue.');
+      return;
+    }
+    setErrorMsg(null);
     setSavingProfile(true);
     try {
       await onUpdateProfile({
-        displayName: profileName.trim() || 'Mirex User',
+        displayName: trimmedName,
         phone: profilePhone.trim(),
         photoUrl: profilePhoto,
       });
       onFinishOnboarding();
+    } catch (err) {
+      setErrorMsg(formatProfileSaveError(err));
+      window.setTimeout(() => {
+        if (profileScrollRef.current) {
+          profileScrollRef.current.scrollTo({
+            top: profileScrollRef.current.scrollHeight,
+            behavior: 'smooth',
+          });
+        }
+      }, 60);
     } finally {
       setSavingProfile(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-40 bg-white dark:bg-[#111B21] flex flex-col overflow-y-auto">
+    <div className="fixed inset-0 z-[10000] h-dvh bg-white dark:bg-[#111B21] flex flex-col overflow-hidden">
       <div id="mirex-whatsapp-recaptcha" />
 
       {step === 'welcome' && (
-        <div className="flex-1 flex flex-col items-center justify-between max-w-md w-full mx-auto px-6 py-8">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col items-center justify-between max-w-md w-full mx-auto px-6 py-8">
           <div className="w-full flex items-center justify-end">
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#F0F2F5] dark:bg-[#202C33] text-xs font-medium text-[#1DAA61] dark:text-[#25D366]">
               <Globe className="w-3.5 h-3.5" />
@@ -401,7 +476,7 @@ export function WhatsAppSignInFlow({
       )}
 
       {step === 'method' && (
-        <div className="flex-1 flex flex-col max-w-md w-full mx-auto px-5 py-5">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col max-w-md w-full mx-auto px-5 py-5">
           {/* WhatsApp Header */}
           <header className="flex items-center justify-between gap-2 pb-4">
             <button
@@ -731,7 +806,7 @@ export function WhatsAppSignInFlow({
       )}
 
       {step === 'otp' && (
-        <div className="flex-1 flex flex-col max-w-md w-full mx-auto px-5 py-5">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col max-w-md w-full mx-auto px-5 py-5">
           <header className="flex items-center gap-2 pb-5">
             <button
               type="button"
@@ -830,7 +905,7 @@ export function WhatsAppSignInFlow({
       )}
 
       {step === 'email_verify' && (
-        <div className="flex-1 flex flex-col max-w-md w-full mx-auto px-5 py-8 justify-between">
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col max-w-md w-full mx-auto px-5 py-8 justify-between">
           <div className="space-y-5 text-center my-auto">
             <div className="w-16 h-16 rounded-full bg-[#D8FDD2] dark:bg-[#005C4B] text-[#008069] dark:text-[#25D366] flex items-center justify-center mx-auto">
               <Mail className="w-8 h-8" />
@@ -884,7 +959,10 @@ export function WhatsAppSignInFlow({
       )}
 
       {step === 'profile_setup' && (
-        <div className="flex-1 flex flex-col max-w-md w-full mx-auto px-5 py-6">
+        <form
+          onSubmit={handleFinishProfileSetup}
+          className="flex-1 min-h-0 flex flex-col max-w-md w-full mx-auto"
+        >
           <input
             ref={photoInputRef}
             type="file"
@@ -893,95 +971,117 @@ export function WhatsAppSignInFlow({
             className="hidden"
           />
 
-          <div className="text-center space-y-1.5 pb-4">
-            <h2 className="text-xl font-bold text-[#008069] dark:text-[#25D366]">
-              Profile info
-            </h2>
-            <p className="text-xs text-[#667781] dark:text-[#8696A0]">
-              Please provide your name and an optional profile photo &amp; phone number
-            </p>
-          </div>
-
-          {/* Live Verification Message Received Card */}
-          <div className="mb-5 p-3.5 rounded-2xl bg-[#EEF8F2] dark:bg-[#162721] border border-[#25D366]/30 flex items-start gap-3">
-            <BadgeCheck className="w-5 h-5 text-[#1DAA61] dark:text-[#25D366] shrink-0 mt-0.5" />
-            <div className="min-w-0 flex-1 space-y-0.5">
-              <p className="text-xs font-bold text-[#053322] dark:text-[#D9FDD3]">
-                Verification message received
-              </p>
-              <p className="text-[11px] text-[#54656F] dark:text-[#AEBAC1] leading-snug">
-                {verifiedVia === 'google'
-                  ? `Signed in & verified via Google (${userPrivate.email || 'Account ready'}). Your official Mirex verification message is waiting in your chats.`
-                  : verifiedVia === 'phone'
-                  ? `Phone ${profilePhone || userPrivate.phone} verified via SMS code.`
-                  : `Account connected (${userPrivate.email}). Welcome to Mirex!`}
+          <div
+            ref={profileScrollRef}
+            className="flex-1 min-h-0 overflow-y-auto px-5 pt-6 pb-4 space-y-5"
+          >
+            <div className="text-center space-y-1.5">
+              <h2 className="text-xl font-bold text-[#008069] dark:text-[#25D366]">
+                Profile info
+              </h2>
+              <p className="text-xs text-[#667781] dark:text-[#8696A0]">
+                Please provide your name and an optional profile photo &amp; phone number
               </p>
             </div>
-          </div>
 
-          <form onSubmit={handleFinishProfileSetup} className="flex-1 flex flex-col justify-between space-y-6">
-            <div className="space-y-5">
-              <div className="flex justify-center">
-                <div className="relative">
-                  <Avatar
-                    name={profileName || 'Mirex User'}
-                    photoUrl={profilePhoto}
-                    isOnline
-                    size="xl"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => photoInputRef.current?.click()}
-                    aria-label="Add profile photo"
-                    className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#25D366] text-white flex items-center justify-center shadow-md hover:bg-[#1DAA61] cursor-pointer"
-                  >
-                    <Camera className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-
-              <div className="space-y-4">
-                <div>
-                  <label className="block text-xs font-medium text-[#54656F] dark:text-[#8696A0] mb-1">
-                    Type your name here
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    maxLength={80}
-                    value={profileName}
-                    onChange={(e) => setProfileName(e.target.value)}
-                    placeholder="Your display name"
-                    className="w-full h-11 px-3.5 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] border-b-2 border-[#00A884] text-sm text-[#111B21] dark:text-[#E9EDEF] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-medium text-[#54656F] dark:text-[#8696A0] mb-1 flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-[#1DAA61]" />
-                    Phone number (optional — lets phone contacts find you on Mirex)
-                  </label>
-                  <input
-                    type="tel"
-                    maxLength={32}
-                    value={profilePhone}
-                    onChange={(e) => setProfilePhone(e.target.value)}
-                    placeholder="+256 701 000 100"
-                    className="w-full h-11 px-3.5 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] text-sm text-[#111B21] dark:text-[#E9EDEF] focus:outline-none focus:ring-2 focus:ring-[#25D366]/40"
-                  />
-                </div>
+            {/* Live Verification Message Received Card */}
+            <div className="p-3.5 rounded-2xl bg-[#EEF8F2] dark:bg-[#162721] border border-[#25D366]/30 flex items-start gap-3">
+              <BadgeCheck className="w-5 h-5 text-[#1DAA61] dark:text-[#25D366] shrink-0 mt-0.5" />
+              <div className="min-w-0 flex-1 space-y-0.5">
+                <p className="text-xs font-bold text-[#053322] dark:text-[#D9FDD3]">
+                  Verification message received
+                </p>
+                <p className="text-[11px] text-[#54656F] dark:text-[#AEBAC1] leading-snug">
+                  {verifiedVia === 'google'
+                    ? `Signed in & verified via Google (${userPrivate.email || 'Account ready'}). Your official Mirex verification message is waiting in your chats.`
+                    : verifiedVia === 'phone'
+                    ? `Phone ${profilePhone || userPrivate.phone} verified via SMS code.`
+                    : `Account connected (${userPrivate.email}). Welcome to Mirex!`}
+                </p>
               </div>
             </div>
 
+            <div className="flex justify-center">
+              <div className="relative">
+                <Avatar
+                  name={profileName || 'Mirex User'}
+                  photoUrl={profilePhoto}
+                  isOnline
+                  size="xl"
+                />
+                <button
+                  type="button"
+                  onClick={() => photoInputRef.current?.click()}
+                  aria-label="Add profile photo"
+                  className="absolute bottom-0 right-0 w-8 h-8 rounded-full bg-[#25D366] text-white flex items-center justify-center shadow-md hover:bg-[#1DAA61] cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              <div>
+                <label className="block text-xs font-medium text-[#54656F] dark:text-[#8696A0] mb-1">
+                  Type your name here
+                </label>
+                <input
+                  type="text"
+                  required
+                  maxLength={80}
+                  value={profileName}
+                  onFocus={handleProfileInputFocus}
+                  onChange={(e) => {
+                    nameEditedRef.current = true;
+                    setProfileName(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  placeholder="Your display name"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] border-b-2 border-[#00A884] text-sm text-[#111B21] dark:text-[#E9EDEF] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#54656F] dark:text-[#8696A0] mb-1 flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-[#1DAA61]" />
+                  Phone number (optional — lets phone contacts find you on Mirex)
+                </label>
+                <input
+                  type="tel"
+                  maxLength={32}
+                  value={profilePhone}
+                  onFocus={handleProfileInputFocus}
+                  onChange={(e) => {
+                    phoneEditedRef.current = true;
+                    setProfilePhone(e.target.value);
+                  }}
+                  placeholder="+256 701 000 100"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] text-sm text-[#111B21] dark:text-[#E9EDEF] focus:outline-none focus:ring-2 focus:ring-[#25D366]/40"
+                />
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-rose-500/12 border border-rose-500/30 text-xs font-medium text-rose-600 dark:text-rose-400"
+              >
+                {errorMsg}
+              </div>
+            )}
+          </div>
+
+          <div className="shrink-0 px-5 pt-3 pb-5 bg-white dark:bg-[#111B21] border-t border-black/10 dark:border-white/10 shadow-[0_-6px_20px_rgba(0,0,0,0.08)]">
             <button
+              ref={continueBtnRef}
               type="submit"
               disabled={savingProfile || !profileName.trim()}
-              className="w-full h-12 rounded-full bg-[#25D366] hover:bg-[#1DAA61] text-[#053322] font-bold text-sm shadow-sm transition-colors disabled:opacity-50 cursor-pointer"
+              className="w-full h-14 rounded-2xl bg-[#25D366] hover:bg-[#1DAA61] active:scale-[0.99] text-[#053322] font-extrabold text-base tracking-wide uppercase shadow-lg shadow-[#25D366]/30 transition-all disabled:opacity-45 disabled:shadow-none cursor-pointer flex items-center justify-center"
             >
-              {savingProfile ? 'Starting Mirex...' : 'Next · Open Chats'}
+              {savingProfile ? 'Saving...' : 'CONTINUE'}
             </button>
-          </form>
-        </div>
+          </div>
+        </form>
       )}
     </div>
   );

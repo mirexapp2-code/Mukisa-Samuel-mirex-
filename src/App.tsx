@@ -1004,7 +1004,9 @@ function MirexApp() {
           onFinishOnboarding={() => {
             setOnboardingActive(false);
             setOnboardingStep('welcome');
+            setOverlayView(null);
             setActiveTab('chats');
+            store.setActiveConvId('');
           }}
           onSkipOffline={() => {
             try {
@@ -1165,7 +1167,7 @@ function MirexApp() {
         <div className="flex-1 min-h-0 overflow-hidden pb-[95px] lg:pb-0">{renderLeftPane()}</div>
 
         {/* Mobile Bottom Navigation Bar */}
-        {overlayView === null && (
+        {overlayView === null && !onboardingActive && (
           <nav
             aria-label="Primary navigation"
             className="fixed bottom-0 inset-x-0 lg:hidden h-[85px] bg-black dark:bg-black border-t border-white/20 flex items-center overflow-x-auto no-scrollbar px-3 gap-3 z-[9999] shadow-2xl"
@@ -1630,8 +1632,8 @@ function MirexApp() {
         </div>
       )}
 
-      {/* Global Music Mini Bar & Full Music Player Modal (Hidden completely on chat screen & Mirex Vibes) */}
-      <MusicPlayerOverlay isChatScreen={isChatScreen || isMirexTVVisible} />
+      {/* Global Music Mini Bar & Full Music Player Modal (Hidden completely on chat screen, Mirex Vibes & onboarding) */}
+      <MusicPlayerOverlay isChatScreen={isChatScreen || isMirexTVVisible || onboardingActive} />
 
       {/* Photo Lightbox */}
       {lightboxPhoto && (
@@ -1780,7 +1782,7 @@ function MirexApp() {
       {store.toast && (
         <div
           role="status"
-          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl bg-[#111B21] dark:bg-white text-white dark:text-[#111B21] text-xs font-medium shadow-lg"
+          className="fixed bottom-20 lg:bottom-6 left-1/2 -translate-x-1/2 z-[10010] px-4 py-2 rounded-xl bg-[#111B21] dark:bg-white text-white dark:text-[#111B21] text-xs font-medium shadow-lg"
         >
           {store.toast}
         </div>

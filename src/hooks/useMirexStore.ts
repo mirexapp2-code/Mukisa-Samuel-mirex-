@@ -2611,62 +2611,118 @@ export function useMirexStore() {
       }
 
       const uid = firebaseUser.uid;
+      const publicRef = doc(db, 'users', uid);
+      const privateRef = doc(db, 'users', uid, 'private', 'info');
+
       try {
-        await updateDoc(doc(db, 'users', uid), {
-          displayName: nextPublic.displayName,
-          about: nextPublic.about,
-          photoUrl: nextPublic.photoUrl,
-          isOnline: true,
-          lastSeen: serverTimestamp(),
-          photoPrivacy: nextPublic.photoPrivacy,
-          statusPrivacy: nextPublic.statusPrivacy,
-          lastSeenPrivacy: nextPublic.lastSeenPrivacy,
-          updatedAt: serverTimestamp(),
-        });
-
-        await setDoc(doc(db, 'users', uid, 'private', 'info'), {
-          uid,
-          email: firebaseUser.email || nextPrivate.email,
-          phone: nextPrivate.phone,
-          theme: nextPrivate.theme,
-          mediaQuality: nextPrivate.mediaQuality,
-          noiseSuppression: nextPrivate.noiseSuppression,
-          readReceipts: nextPrivate.readReceipts,
-          archivedConvIds: (nextPrivate.archivedConvIds || []).slice(0, 200),
-          updatedAt: serverTimestamp(),
-        });
-
-        if (firebaseUser.email) {
-          const emailHash = await sha256Hex(firebaseUser.email);
-          await setDoc(doc(db, 'directory_hashes', emailHash), {
-            uid,
+        try {
+          await updateDoc(publicRef, {
             displayName: nextPublic.displayName,
             about: nextPublic.about,
             photoUrl: nextPublic.photoUrl,
+            isOnline: true,
+            lastSeen: serverTimestamp(),
+            photoPrivacy: nextPublic.photoPrivacy,
+            statusPrivacy: nextPublic.statusPrivacy,
+            lastSeenPrivacy: nextPublic.lastSeenPrivacy,
             updatedAt: serverTimestamp(),
           });
+        } catch (pubErr) {
+          const code = (pubErr as { code?: string })?.code;
+          if (code === 'not-found') {
+            await setDoc(publicRef, {
+              uid,
+              displayName: nextPublic.displayName,
+              about: nextPublic.about,
+              photoUrl: nextPublic.photoUrl,
+              isOnline: true,
+              lastSeen: serverTimestamp(),
+              photoPrivacy: nextPublic.photoPrivacy,
+              statusPrivacy: nextPublic.statusPrivacy,
+              lastSeenPrivacy: nextPublic.lastSeenPrivacy,
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            throw pubErr;
+          }
         }
-        const phoneCandidates = buildPhoneLookupCandidates(nextPrivate.phone);
-        if (phoneCandidates.length > 0) {
-          await Promise.all(
-            phoneCandidates.map(async (candidate) => {
-              const phoneHash = await sha256Hex(candidate);
-              await setDoc(doc(db, 'directory_hashes', phoneHash), {
-                uid,
-                displayName: nextPublic.displayName,
-                about: nextPublic.about,
-                photoUrl: nextPublic.photoUrl,
-                updatedAt: serverTimestamp(),
-              });
-            })
-          );
+
+        try {
+          await updateDoc(privateRef, {
+            email: firebaseUser.email || nextPrivate.email,
+            phone: nextPrivate.phone,
+            theme: nextPrivate.theme,
+            mediaQuality: nextPrivate.mediaQuality,
+            noiseSuppression: nextPrivate.noiseSuppression,
+            readReceipts: nextPrivate.readReceipts,
+            archivedConvIds: (nextPrivate.archivedConvIds || []).slice(0, 200),
+            updatedAt: serverTimestamp(),
+          });
+        } catch (privErr) {
+          const code = (privErr as { code?: string })?.code;
+          if (code === 'not-found') {
+            await setDoc(privateRef, {
+              uid,
+              email: firebaseUser.email || nextPrivate.email,
+              phone: nextPrivate.phone,
+              theme: nextPrivate.theme,
+              mediaQuality: nextPrivate.mediaQuality,
+              noiseSuppression: nextPrivate.noiseSuppression,
+              readReceipts: nextPrivate.readReceipts,
+              archivedConvIds: (nextPrivate.archivedConvIds || []).slice(0, 200),
+              updatedAt: serverTimestamp(),
+            });
+          } else {
+            throw privErr;
+          }
         }
+
+        setCloudUserPublic(nextPublic);
+        setCloudUserPrivate(nextPrivate);
+
+        if (updates.displayName !== undefined) {
+          void updateFirebaseAuthProfile(firebaseUser, {
+            displayName: nextPublic.displayName,
+          }).catch(() => {});
+        }
+
+        try {
+          if (firebaseUser.email) {
+            const emailHash = await sha256Hex(firebaseUser.email);
+            await setDoc(doc(db, 'directory_hashes', emailHash), {
+              uid,
+              displayName: nextPublic.displayName,
+              about: nextPublic.about,
+              photoUrl: nextPublic.photoUrl,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          const phoneCandidates = buildPhoneLookupCandidates(nextPrivate.phone);
+          if (phoneCandidates.length > 0) {
+            await Promise.all(
+              phoneCandidates.map(async (candidate) => {
+                const phoneHash = await sha256Hex(candidate);
+                await setDoc(doc(db, 'directory_hashes', phoneHash), {
+                  uid,
+                  displayName: nextPublic.displayName,
+                  about: nextPublic.about,
+                  photoUrl: nextPublic.photoUrl,
+                  updatedAt: serverTimestamp(),
+                });
+              })
+            );
+          }
+        } catch (dirErr) {
+          console.warn('Directory hash sync skipped:', dirErr);
+        }
+
         notify('Profile & privacy settings saved');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
       }
     },
-    [firebaseUser, notify, userPrivate, userPublic]
+    [firebaseUser, isGuest, notify, updateCurrentUidPrefs, userPrivate, userPublic]
   );
 
   // Find a registered Mirex friend by email or phone hash (supports E.164, digits-only, and last-10-digit matching)
