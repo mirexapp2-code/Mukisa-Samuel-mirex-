@@ -17,7 +17,6 @@ import type {
   IncomingSharePayload,
   MirexTVVideo,
 } from '../types/mirex';
-import { extractVideoThumbnail } from '../hooks/useMirexTV';
 import { compressImageFile } from '../lib/mediaUtils';
 
 interface ShareToMirexModalProps {
@@ -37,7 +36,6 @@ interface ShareToMirexModalProps {
     caption: string;
     bgColor?: string;
   }) => Promise<void>;
-  onOpenMirexTVUpload?: (file: File | null, caption: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -53,7 +51,6 @@ export function ShareToMirexModal({
   onSendToGroup,
   onSendToDirectChat,
   onPostToStatus,
-  onOpenMirexTVUpload,
   onNotify,
 }: ShareToMirexModalProps) {
   const [targetPicker, setTargetPicker] = useState<'menu' | 'group' | 'chat'>('menu');
@@ -110,10 +107,6 @@ export function ShareToMirexModal({
     if (incomingPayload?.file) {
       if (incomingPayload.file.type.startsWith('image/')) {
         return compressImageFile(incomingPayload.file, 960, 0.8);
-      }
-      if (incomingPayload.file.type.startsWith('video/')) {
-        const thumb = await extractVideoThumbnail(incomingPayload.file);
-        return thumb || undefined;
       }
     }
     return undefined;
@@ -318,29 +311,7 @@ export function ShareToMirexModal({
                   </div>
                 </button>
 
-                {mode === 'incoming' && onOpenMirexTVUpload && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onOpenMirexTVUpload(
-                        incomingPayload?.file && incomingPayload.file.type.startsWith('video/')
-                          ? incomingPayload.file
-                          : null,
-                        buildShareText()
-                      );
-                      onClose();
-                    }}
-                    className="p-3.5 rounded-2xl bg-[#25D366]/15 hover:bg-[#25D366]/25 border border-[#25D366]/40 flex items-center gap-3 text-left cursor-pointer"
-                  >
-                    <span className="w-10 h-10 rounded-full bg-[#25D366] text-[#052814] flex items-center justify-center shrink-0">
-                      <Film className="w-5 h-5" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-[#25D366]">Mirex Vibes</p>
-                      <p className="text-[11px] text-white/75 truncate">Post to video feed</p>
-                    </div>
-                  </button>
-                )}
+
               </div>
 
               {mode === 'outgoing' && (

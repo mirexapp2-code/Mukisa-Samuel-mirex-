@@ -51,18 +51,7 @@ import type {
 import { Avatar } from './Avatar';
 import { TeamLogoAvatar } from './TeamLogoAvatar';
 
-function ResolvedInlineVideo({ rawSrc }: { rawSrc: string }) {
-  const src = useResolvedMediaUrl(rawSrc);
-  return (
-    <video
-      controls
-      playsInline
-      preload="auto"
-      src={src || undefined}
-      className="w-full max-h-56 bg-black"
-    />
-  );
-}
+
 
 interface StatusViewProps {
   statuses: StatusUpdate[];
@@ -104,9 +93,6 @@ interface StatusViewProps {
   onPostToChannel: (channelId: string, text: string) => Promise<void>;
   onOpenProfile?: () => void;
   onReplyStatus?: (authorId: string, authorName: string, text: string) => Promise<void>;
-  mirexTVOpen?: boolean;
-  onOpenMirexTV?: (open: boolean) => void;
-  mirexTVVideoCount?: number;
 }
 
 const TEXT_STATUS_COLORS = [
@@ -142,9 +128,6 @@ export function StatusView({
   onPostToChannel,
   onOpenProfile,
   onReplyStatus,
-  mirexTVOpen = false,
-  onOpenMirexTV,
-  mirexTVVideoCount = 0,
 }: StatusViewProps) {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [replying, setReplying] = useState(false);
@@ -315,89 +298,7 @@ export function StatusView({
     [conversations]
   );
 
-  const videoFeedEntries = useMemo(() => {
-    const pinnedSeven = [...pinnedFootballGroups, ...pinnedEmpireGroups];
-    const items: Array<{
-      id: string;
-      group: DiscoverableGroup;
-      isPinnedOfficial: boolean;
-      videoTitle: string;
-      mediaUrl: string;
-      senderName: string;
-      createdAt: number;
-    }> = [];
 
-    pinnedSeven.forEach((grp) => {
-      const msgs = messagesByConv[grp.conversationId] || [];
-      const vids = msgs.filter(
-        (m) =>
-          !m.deletedForEveryone &&
-          (m.text.startsWith('__VIDEO__:') ||
-            (m.mediaUrl && m.mediaUrl.startsWith('data:video/')))
-      );
-      if (vids.length > 0) {
-        vids
-          .slice()
-          .sort((a, b) => b.createdAt - a.createdAt)
-          .forEach((m) => {
-            const label = m.text.startsWith('__VIDEO__:')
-              ? m.text.slice('__VIDEO__:'.length).split('|')[0]
-              : 'Video clip';
-            items.push({
-              id: m.id,
-              group: grp,
-              isPinnedOfficial: true,
-              videoTitle: label,
-              mediaUrl: m.mediaUrl,
-              senderName: m.senderName,
-              createdAt: m.createdAt,
-            });
-          });
-      }
-    });
-
-    const pinnedConvSet = new Set(pinnedSeven.map((g) => g.conversationId));
-    conversations
-      .filter((c) => c.type === 'group' && !pinnedConvSet.has(c.id))
-      .forEach((c) => {
-        const msgs = messagesByConv[c.id] || [];
-        msgs
-          .filter(
-            (m) =>
-              !m.deletedForEveryone &&
-              (m.text.startsWith('__VIDEO__:') ||
-                (m.mediaUrl && m.mediaUrl.startsWith('data:video/')))
-          )
-          .forEach((m) => {
-            const label = m.text.startsWith('__VIDEO__:')
-              ? m.text.slice('__VIDEO__:'.length).split('|')[0]
-              : 'Video clip';
-            items.push({
-              id: m.id,
-              group: {
-                id: c.id,
-                conversationId: c.id,
-                title: c.title,
-                description: c.description || '',
-                photoUrl: c.photoUrl || '',
-                category: 'community',
-                groupKind: 'community',
-                creatorId: c.creatorId,
-                memberIds: c.participantIds,
-                createdAt: c.createdAt,
-                updatedAt: c.updatedAt,
-              },
-              isPinnedOfficial: false,
-              videoTitle: label,
-              mediaUrl: m.mediaUrl,
-              senderName: m.senderName,
-              createdAt: m.createdAt,
-            });
-          });
-      });
-
-    return items;
-  }, [conversations, messagesByConv, pinnedEmpireGroups, pinnedFootballGroups]);
 
   const orderedForViewer = useMemo(
     () => [...myStatuses, ...recentUpdates, ...viewedUpdates],
@@ -699,41 +600,7 @@ export function StatusView({
         </div>
       </header>
 
-      {/* Segmented Tab Switcher: Updates | Videos · Mirex TV */}
-      {onOpenMirexTV && (
-        <div className="px-4 pb-2.5 shrink-0">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-2xl bg-[#F0F2F5] dark:bg-[#202C33]">
-            <button
-              type="button"
-              onClick={() => onOpenMirexTV(false)}
-              className={`h-9 rounded-xl text-xs font-extrabold cursor-pointer transition-colors ${
-                !mirexTVOpen
-                  ? 'bg-white dark:bg-[#111B21] text-[#111B21] dark:text-[#E9EDEF] shadow-xs'
-                  : 'text-[#667781] dark:text-[#8696A0]'
-              }`}
-            >
-              Updates
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenMirexTV(true)}
-              className={`h-9 rounded-xl text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
-                mirexTVOpen
-                  ? 'bg-[#090B0E] text-[#25D366] shadow-xs'
-                  : 'text-[#111B21] dark:text-[#E9EDEF] hover:text-[#008069] dark:hover:text-[#25D366]'
-              }`}
-            >
-              <Video className="w-3.5 h-3.5 text-[#25D366]" />
-              <span>Mirex Vibes</span>
-              {mirexTVVideoCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-[#25D366] text-[#052814] text-[10px] font-extrabold leading-none">
-                  {mirexTVVideoCount}
-                </span>
-              )}
-            </button>
-          </div>
-        </div>
-      )}
+
 
       {showSearch && (
         <div className="px-4 pb-2.5 shrink-0">
@@ -1225,100 +1092,7 @@ export function StatusView({
             )}
           </div>
 
-          {/* Video Feed — Official 7 Groups FIRST */}
-          <div className="pt-3 border-t border-black/6 dark:border-white/8 space-y-2.5">
-            <div className="px-4 flex items-center justify-between">
-              <div>
-                <h2 className="font-bold text-[18px] text-[#111B21] dark:text-[#E9EDEF] flex items-center gap-1.5">
-                  <Video className="w-4 h-4 text-[#00A884]" />
-                  <span>Video Feed</span>
-                </h2>
-                <p className="text-[11px] text-[#667781] dark:text-[#8696A0]">
-                  Official 7 Groups prioritized first
-                </p>
-              </div>
-              {onOpenMirexTV && (
-                <button
-                  type="button"
-                  onClick={() => onOpenMirexTV(true)}
-                  className="px-3.5 py-1.5 rounded-full bg-[#090B0E] text-[#25D366] text-xs font-extrabold flex items-center gap-1.5 cursor-pointer shrink-0"
-                >
-                  <Play className="w-3 h-3 fill-current" />
-                  <span>Open Mirex Vibes</span>
-                </button>
-              )}
-            </div>
 
-            <div className="px-4 flex items-center gap-2.5 overflow-x-auto pb-1 no-scrollbar">
-              {[...pinnedFootballGroups, ...pinnedEmpireGroups].map((grp) => {
-                const matchedTeam =
-                  TEAM_CHAT_GROUPS.find((t) => t.id === grp.teamId) ||
-                  findTeamGroupByTitle(grp.title);
-                const groupVideos = videoFeedEntries.filter(
-                  (v) => v.group.conversationId === grp.conversationId
-                );
-                return (
-                  <button
-                    key={`vf_${grp.id}`}
-                    type="button"
-                    onClick={() => void onJoinDiscoverableGroup?.(grp)}
-                    className="w-36 shrink-0 rounded-2xl p-2.5 bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/8 dark:border-white/10 text-left hover:border-[#25D366]/60 transition-colors cursor-pointer space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      {matchedTeam ? (
-                        <TeamLogoAvatar team={matchedTeam} size="sm" />
-                      ) : (
-                        <Avatar name={grp.title} photoUrl={grp.photoUrl} isGroup size="sm" />
-                      )}
-                      <span className="w-6 h-6 rounded-full bg-[#25D366]/15 text-[#008069] dark:text-[#25D366] flex items-center justify-center shrink-0">
-                        <Play className="w-3 h-3 fill-current" />
-                      </span>
-                    </div>
-                    <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
-                      {grp.title}
-                    </p>
-                    <p className="text-[10.5px] text-[#667781] dark:text-[#8696A0] truncate">
-                      {groupVideos.length > 0
-                        ? `${groupVideos.length} video${groupVideos.length > 1 ? 's' : ''}`
-                        : 'Tap to post/watch'}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-
-            {videoFeedEntries.length > 0 && (
-              <div className="px-4 space-y-2">
-                {videoFeedEntries.slice(0, 6).map((entry) => (
-                  <div
-                    key={entry.id}
-                    className="rounded-2xl overflow-hidden bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/8 dark:border-white/10"
-                  >
-                    {entry.mediaUrl ? (
-                      <ResolvedInlineVideo rawSrc={entry.mediaUrl} />
-                    ) : null}
-                    <div className="px-3 py-2 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="text-xs font-bold text-[#111B21] dark:text-[#E9EDEF] truncate">
-                          {entry.group.title} · {entry.videoTitle}
-                        </p>
-                        <p className="text-[11px] text-[#667781] dark:text-[#8696A0] truncate">
-                          Posted by {entry.senderName}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => void onJoinDiscoverableGroup?.(entry.group)}
-                        className="px-2.5 py-1 rounded-full bg-[#25D366] text-[#053322] text-[11px] font-bold shrink-0 cursor-pointer"
-                      >
-                        Open
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Channels Section */}
