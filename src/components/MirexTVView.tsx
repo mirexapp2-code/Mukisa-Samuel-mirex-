@@ -83,6 +83,7 @@ interface MirexTVViewProps {
   initialVideoId?: string | null;
   pendingUploadFile?: File | null;
   pendingUploadCaption?: string;
+  isVisible?: boolean;
   onClearPendingUpload?: () => void;
   getCreatorStats: (creatorUid: string) => {
     videos: MirexTVVideo[];
@@ -166,16 +167,198 @@ function formatCompactCount(n: number): string {
   return String(n);
 }
 
+function formatSeconds(sec: number): string {
+  if (!Number.isFinite(sec) || sec < 0) return '0:00';
+  const whole = Math.floor(sec);
+  const mins = Math.floor(whole / 60);
+  const rem = whole % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
+function safePlayVideo(el: HTMLVideoElement, wantMuted: boolean): void {
+  el.muted = wantMuted;
+  const attempt = el.play();
+  if (attempt && typeof attempt.catch === 'function') {
+    attempt.catch(() => {
+      el.muted = true;
+      void el.play().catch(() => {});
+    });
+  }
+}
+
 function ResolvedVideo({
   rawSrc,
   videoRef,
+  shouldPlay = false,
+  wantMuted = true,
+  playbackRate = 1,
+  onReadyToPlay,
+  onLoadedData,
+  onCanPlay,
   ...rest
 }: React.VideoHTMLAttributes<HTMLVideoElement> & {
   rawSrc: string;
   videoRef?: (el: HTMLVideoElement | null) => void;
+  shouldPlay?: boolean;
+  wantMuted?: boolean;
+  playbackRate?: number;
+  onReadyToPlay?: (el: HTMLVideoElement) => void;
 }) {
   const src = useResolvedMediaUrl(rawSrc);
-  return <video ref={videoRef} src={src || undefined} {...rest} />;
+  const localElRef = useRef<HTMLVideoElement | null>(null);
+
+  const attachRef = useCallback(
+    (el: HTMLVideoElement | null) => {
+      localElRef.current = el;
+      videoRef?.(el);
+    },
+    [videoRef]
+  );
+
+  useEffect(() => {
+    const el = localElRef.current;
+    if (!el || !src || !shouldPlay) return;
+    el.playbackRate = playbackRate || 1;
+    safePlayVideo(el, wantMuted);
+  }, [playbackRate, shouldPlay, src, wantMuted]);
+
+  return (
+    <video
+      ref={attachRef}
+      src={src || undefined}
+      autoPlay={shouldPlay}
+      loop
+      playsInline
+      preload={rest.preload || 'auto'}
+      onLoadedData={(e) => {
+        onLoadedData?.(e);
+        if (shouldPlay) {
+          onReadyToPlay?.(e.currentTarget);
+          safePlayVideo(e.currentTarget, wantMuted);
+        }
+      }}
+      onCanPlay={(e) => {
+        onCanPlay?.(e);
+        if (shouldPlay && e.currentTarget.paused) {
+          onReadyToPlay?.(e.currentTarget);
+          safePlayVideo(e.currentTarget, wantMuted);
+        }
+      }}
+      {...rest}
+    />
+  );
+}
+
+function VideoProgressBar({
+  currentTime,
+  duration,
+  trimStartSec,
+  trimEndSec,
+  onSeek,
+}: {
+  currentTime: number;
+  duration: number;
+  trimStartSec: number;
+  trimEndSec: number;
+  onSeek: (targetSec: number) => void;
+}) {
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [dragPct, setDragPct] = useState<number | null>(null);
+
+  const startSec = trimStartSec > 0 ? trimStartSec : 0;
+  const endSec =
+    trimEndSec > startSec && (duration <= 0 || trimEndSec <= duration)
+      ? trimEndSec
+      : duration > startSec
+        ? duration
+        : 0;
+  const span = Math.max(0.1, endSec - startSec);
+  const livePct =
+    endSec > startSec
+      ? Math.max(0, Math.min(100, ((currentTime - startSec) / span) * 100))
+      : 0;
+  const pct = dragging && dragPct !== null ? dragPct : livePct;
+  const previewSec = startSec + (pct / 100) * span;
+
+  const computePctFromClientX = (clientX: number): number => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return 0;
+    return Math.max(0, Math.min(100, ((clientX - rect.left) / rect.width) * 100));
+  };
+
+  const commitPct = (nextPct: number) => {
+    if (endSec <= startSec) return;
+    const target = startSec + (nextPct / 100) * span;
+    onSeek(target);
+  };
+
+  return (
+    <div
+      ref={trackRef}
+      role="slider"
+      aria-label="Video playback progress"
+      aria-valuemin={0}
+      aria-valuemax={Math.round(span)}
+      aria-valuenow={Math.round(Math.max(0, previewSec - startSec))}
+      onClick={(e) => e.stopPropagation()}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+        const nextPct = computePctFromClientX(e.clientX);
+        setDragging(true);
+        setDragPct(nextPct);
+        commitPct(nextPct);
+      }}
+      onPointerMove={(e) => {
+        if (!dragging) return;
+        e.stopPropagation();
+        const nextPct = computePctFromClientX(e.clientX);
+        setDragPct(nextPct);
+        commitPct(nextPct);
+      }}
+      onPointerUp={(e) => {
+        if (!dragging) return;
+        e.stopPropagation();
+        const nextPct = computePctFromClientX(e.clientX);
+        commitPct(nextPct);
+        setDragging(false);
+        setDragPct(null);
+      }}
+      onPointerCancel={() => {
+        setDragging(false);
+        setDragPct(null);
+      }}
+      className="absolute bottom-[85px] lg:bottom-0 inset-x-0 z-30 h-7 flex items-end cursor-pointer touch-none group select-none"
+    >
+      {dragging && endSec > startSec && (
+        <div
+          style={{ left: `${Math.max(8, Math.min(92, pct))}%` }}
+          className="absolute bottom-5 -translate-x-1/2 px-2.5 py-1 rounded-full bg-black/85 border border-white/20 text-[11px] font-extrabold text-white tabular-nums shadow-lg pointer-events-none whitespace-nowrap"
+        >
+          {formatSeconds(previewSec - startSec)} / {formatSeconds(span)}
+        </div>
+      )}
+      <div className="w-full relative bg-white/25 overflow-visible transition-all duration-150 h-[3px] group-hover:h-[5px]">
+        <div
+          style={{ width: `${pct}%` }}
+          className={`h-full relative transition-[height] ${
+            dragging ? 'bg-[#25D366]' : 'bg-white group-hover:bg-[#25D366]'
+          }`}
+        >
+          <span
+            className={`absolute right-0 top-1/2 -translate-y-1/2 translate-x-1/2 rounded-full bg-white shadow-[0_0_8px_rgba(37,211,102,0.85)] transition-transform ${
+              dragging ? 'w-3.5 h-3.5 scale-110' : 'w-2.5 h-2.5 scale-90 group-hover:scale-110'
+            }`}
+          />
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export function MirexTVView({
@@ -198,6 +381,7 @@ export function MirexTVView({
   initialVideoId,
   pendingUploadFile,
   pendingUploadCaption,
+  isVisible = true,
   onClearPendingUpload,
   getCreatorStats,
   onExitMirexTV,
@@ -224,8 +408,14 @@ export function MirexTVView({
   const [feedMode, setFeedMode] = useState<'foryou' | 'following'>('foryou');
   const [hashtagFilter, setHashtagFilter] = useState<string>('');
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
-  const [isMuted, setIsMuted] = useState(false);
+  // Start muted before first tap so browsers always allow immediate autoplay, then unlock sound on first tap
+  const [soundUnlocked, setSoundUnlocked] = useState(false);
+  const [userMuted, setUserMuted] = useState(false);
+  const isMuted = !soundUnlocked || userMuted;
   const [pausedByTapId, setPausedByTapId] = useState<string | null>(null);
+  const [progressBySlideId, setProgressBySlideId] = useState<
+    Record<string, { currentTime: number; duration: number }>
+  >({});
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [commentsVideo, setCommentsVideo] = useState<MirexTVVideo | null>(null);
@@ -269,7 +459,9 @@ export function MirexTVView({
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const bgMusicRef = useRef<HTMLAudioElement | null>(null);
-  const viewedIdsRef = useRef<Set<string>>(new Set());
+  const playbackTimesRef = useRef<Record<string, number>>({});
+  const watchProgressMsRef = useRef<Record<string, number>>({});
+  const viewTriggeredRef = useRef<Set<string>>(new Set());
   const lastTapRef = useRef<{ id: string; at: number } | null>(null);
 
   useEffect(() => {
@@ -361,25 +553,52 @@ export function MirexTVView({
     return () => observer.disconnect();
   }, [slides.length]);
 
-  // Auto-play active video + attached sound + view counter
+  // Auto-play active video + resume saved timestamp on return + pause others cleanly
   useEffect(() => {
     const activeSlide = slides[activeSlideIndex];
+    const audio = bgMusicRef.current;
+
+    if (!isVisible) {
+      Object.entries(videoRefs.current).forEach(([key, el]) => {
+        if (!el) return;
+        if (el.currentTime > 0) {
+          playbackTimesRef.current[key] = el.currentTime;
+        }
+        el.muted = true;
+        el.pause();
+      });
+      if (audio) {
+        audio.pause();
+      }
+      return;
+    }
+
     Object.entries(videoRefs.current).forEach(([key, el]) => {
       if (!el) return;
       if (activeSlide && activeSlide.id === key && pausedByTapId !== key) {
         if (activeSlide.kind === 'video') {
           el.playbackRate = activeSlide.video.playbackRate || 1;
         }
-        el.muted =
+        const saved = playbackTimesRef.current[key];
+        if (typeof saved === 'number' && saved > 0.2 && Math.abs(el.currentTime - saved) > 0.6) {
+          try {
+            el.currentTime = saved;
+          } catch {
+            // ignore seek before metadata
+          }
+        }
+        const wantMuted =
           isMuted ||
           (activeSlide.kind === 'video' && Boolean(activeSlide.video.musicPreviewUrl));
-        void el.play().catch(() => {});
+        safePlayVideo(el, wantMuted);
       } else {
+        if (el.currentTime > 0) {
+          playbackTimesRef.current[key] = el.currentTime;
+        }
         el.pause();
       }
     });
 
-    const audio = bgMusicRef.current;
     if (
       audio &&
       activeSlide?.kind === 'video' &&
@@ -396,15 +615,30 @@ export function MirexTVView({
     } else if (audio) {
       audio.pause();
     }
+  }, [activeSlideIndex, isMuted, isVisible, pausedByTapId, slides]);
 
-    if (
-      activeSlide?.kind === 'video' &&
-      !viewedIdsRef.current.has(activeSlide.video.id)
-    ) {
-      viewedIdsRef.current.add(activeSlide.video.id);
-      void onIncrementView(activeSlide.video);
-    }
-  }, [activeSlideIndex, isMuted, onIncrementView, pausedByTapId, slides]);
+  // Real View Counter: count 1 view ONLY after > 3 seconds of active playback
+  useEffect(() => {
+    if (!isVisible) return;
+    const activeSlide = slides[activeSlideIndex];
+    if (!activeSlide || activeSlide.kind !== 'video') return;
+    const activeVideo = activeSlide.video;
+    if (viewTriggeredRef.current.has(activeVideo.id)) return;
+
+    const timer = window.setInterval(() => {
+      const el = videoRefs.current[activeSlide.id];
+      if (!el || el.paused || el.ended || el.readyState < 2) return;
+      const nextMs = (watchProgressMsRef.current[activeVideo.id] || 0) + 250;
+      watchProgressMsRef.current[activeVideo.id] = nextMs;
+      if (nextMs >= 3100 && !viewTriggeredRef.current.has(activeVideo.id)) {
+        viewTriggeredRef.current.add(activeVideo.id);
+        void onIncrementView(activeVideo);
+        window.clearInterval(timer);
+      }
+    }, 250);
+
+    return () => window.clearInterval(timer);
+  }, [activeSlideIndex, isVisible, onIncrementView, slides]);
 
   // Comments subscription
   useEffect(() => {
@@ -431,6 +665,12 @@ export function MirexTVView({
     slideId: string,
     video: MirexTVVideo
   ) => {
+    const firstSoundTap = !soundUnlocked;
+    if (!soundUnlocked) {
+      setSoundUnlocked(true);
+      setUserMuted(false);
+    }
+
     const now = Date.now();
     const prev = lastTapRef.current;
     if (prev && prev.id === slideId && now - prev.at < 300) {
@@ -448,6 +688,19 @@ export function MirexTVView({
 
       if (!video.likedByIds.includes(currentUid)) {
         void onToggleLike(video);
+      }
+      return;
+    }
+
+    // First tap unlocks sound smoothly without pausing the playing video
+    if (firstSoundTap) {
+      lastTapRef.current = null;
+      const el = videoRefs.current[slideId];
+      if (el) {
+        el.muted = Boolean(video.musicPreviewUrl);
+        if (el.paused) {
+          safePlayVideo(el, Boolean(video.musicPreviewUrl));
+        }
       }
       return;
     }
@@ -540,7 +793,7 @@ export function MirexTVView({
       if (payMethod === 'momo') {
         const ref = await runMoMoPayment(
           tier.amountUgx,
-          `Mirex TV ${tier.label} Gift for ${giftModalVideo.creatorName}`
+          `Mirex Vibes ${tier.label} Gift for ${giftModalVideo.creatorName}`
         );
         if (!ref) return;
         paymentRef = ref;
@@ -577,7 +830,7 @@ export function MirexTVView({
       if (payMethod === 'momo') {
         const ref = await runMoMoPayment(
           10000,
-          `Mirex TV 24h Boost (${boostModalVideo.creatorName})`
+          `Mirex Vibes 24h Boost (${boostModalVideo.creatorName})`
         );
         if (!ref) return;
         paymentRef = ref;
@@ -719,7 +972,7 @@ export function MirexTVView({
                 ? `No videos for ${hashtagFilter}`
                 : feedMode === 'following'
                   ? 'Follow creators to see their videos here'
-                  : 'Welcome to Mirex TV'}
+                  : 'Welcome to Mirex Vibes'}
             </h3>
             <p className="text-xs text-white/65">
               Tap the + Upload button to record a 15s–3m clip or upload from your gallery. Official 7 Groups show at the top!
@@ -753,6 +1006,7 @@ export function MirexTVView({
           {slides.map((slide, idx) => {
             if (slide.kind === 'ad') {
               const ad = slide.ad;
+              const isAdSlideActive = isVisible && idx === activeSlideIndex;
               return (
                 <div
                   key={slide.id}
@@ -768,9 +1022,9 @@ export function MirexTVView({
                         videoRefs.current[slide.id] = el;
                       }}
                       rawSrc={ad.mediaUrl}
-                      loop
-                      playsInline
-                      muted={isMuted}
+                      shouldPlay={isAdSlideActive}
+                      wantMuted={isMuted}
+                      preload={Math.abs(idx - activeSlideIndex) <= 1 ? 'auto' : 'metadata'}
                       className="w-full h-full object-cover"
                     />
                   ) : (
@@ -782,7 +1036,7 @@ export function MirexTVView({
                   )}
                   <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-black/40" />
 
-                  <div className="absolute bottom-8 inset-x-4 z-20 space-y-3 max-w-md">
+                  <div className="absolute bottom-[104px] lg:bottom-8 inset-x-4 z-20 space-y-3 max-w-md">
                     <div className="flex items-center gap-2">
                       <span className="px-2.5 py-0.5 rounded-md bg-amber-500 text-[#231702] text-[11px] font-extrabold uppercase tracking-wider">
                         Sponsored
@@ -815,7 +1069,13 @@ export function MirexTVView({
             const hasPromCrown = promCreatorUidSet.has(video.creatorId);
             const isBoosted = video.boostedUntil > Date.now();
             const isPaused = pausedByTapId === slide.id;
+            const isSlideActive = isVisible && idx === activeSlideIndex && !isPaused;
+            const wantSlideMuted = isMuted || Boolean(video.musicPreviewUrl);
             const canDelete = video.creatorId === currentUid || isOwnerAdmin;
+            const slideProg = progressBySlideId[slide.id] || {
+              currentTime: video.trimStartSec || 0,
+              duration: 0,
+            };
 
             return (
               <div
@@ -826,7 +1086,7 @@ export function MirexTVView({
                 data-slide-index={idx}
                 className="snap-start h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
               >
-                {/* Video Surface (Double-tap to Like, Single-tap to Play/Pause) */}
+                {/* Video Surface (Double-tap to Like, Single-tap to Play/Pause, First tap turns sound ON) */}
                 <div
                   onClick={(e) => handleVideoSurfaceTap(e, slide.id, video)}
                   className="absolute inset-0 flex items-center justify-center cursor-pointer"
@@ -836,11 +1096,42 @@ export function MirexTVView({
                       videoRefs.current[slide.id] = el;
                     }}
                     rawSrc={video.videoUrl}
-                    poster={video.thumbnailUrl || undefined}
-                    loop
-                    playsInline
-                    muted={isMuted || Boolean(video.musicPreviewUrl)}
+                    shouldPlay={isSlideActive}
+                    wantMuted={wantSlideMuted}
+                    playbackRate={video.playbackRate || 1}
+                    preload={Math.abs(idx - activeSlideIndex) <= 1 ? 'auto' : 'metadata'}
                     style={{ filter: video.filterCss || 'none' }}
+                    onReadyToPlay={(el) => {
+                      const saved = playbackTimesRef.current[slide.id];
+                      if (
+                        typeof saved === 'number' &&
+                        saved > 0.2 &&
+                        Math.abs(el.currentTime - saved) > 0.6
+                      ) {
+                        try {
+                          el.currentTime = saved;
+                        } catch {
+                          // ignore
+                        }
+                      } else if (video.trimStartSec > 0 && el.currentTime < video.trimStartSec) {
+                        try {
+                          el.currentTime = video.trimStartSec;
+                        } catch {
+                          // ignore
+                        }
+                      }
+                    }}
+                    onLoadedMetadata={(e) => {
+                      const el = e.currentTarget;
+                      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+                      setProgressBySlideId((prev) => ({
+                        ...prev,
+                        [slide.id]: {
+                          currentTime: prev[slide.id]?.currentTime || el.currentTime || 0,
+                          duration: dur,
+                        },
+                      }));
+                    }}
                     onTimeUpdate={(e) => {
                       const el = e.currentTarget;
                       if (
@@ -848,6 +1139,22 @@ export function MirexTVView({
                         el.currentTime >= video.trimEndSec
                       ) {
                         el.currentTime = video.trimStartSec;
+                      }
+                      playbackTimesRef.current[slide.id] = el.currentTime;
+                      const dur = Number.isFinite(el.duration) ? el.duration : 0;
+                      setProgressBySlideId((prev) => ({
+                        ...prev,
+                        [slide.id]: {
+                          currentTime: el.currentTime,
+                          duration: dur > 0 ? dur : prev[slide.id]?.duration || 0,
+                        },
+                      }));
+                    }}
+                    onEnded={(e) => {
+                      const el = e.currentTarget;
+                      el.currentTime = video.trimStartSec > 0 ? video.trimStartSec : 0;
+                      if (isSlideActive) {
+                        safePlayVideo(el, wantSlideMuted);
                       }
                     }}
                     className="w-full h-full object-cover"
@@ -880,10 +1187,10 @@ export function MirexTVView({
                 </div>
 
                 {/* Bottom Gradient Legibility Scrim */}
-                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/90 via-black/45 to-transparent z-10" />
+                <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/95 via-black/50 to-transparent z-10" />
 
                 {/* Bottom-Left Creator & Caption Info */}
-                <div className="absolute bottom-6 left-4 right-20 z-20 space-y-2.5">
+                <div className="absolute bottom-[104px] lg:bottom-7 left-4 right-20 z-20 space-y-2.5">
                   <div className="flex items-center gap-2.5 flex-wrap">
                     <button
                       type="button"
@@ -973,7 +1280,7 @@ export function MirexTVView({
                 </div>
 
                 {/* Right Vertical Action Rail (>= 44px touch targets) */}
-                <div className="absolute right-3 bottom-6 z-20 flex flex-col items-center gap-3.5">
+                <div className="absolute right-3 bottom-[104px] lg:bottom-7 z-20 flex flex-col items-center gap-3.5">
                   <button
                     type="button"
                     onClick={() => void onToggleLike(video)}
@@ -1042,7 +1349,14 @@ export function MirexTVView({
 
                   <button
                     type="button"
-                    onClick={() => setIsMuted((m) => !m)}
+                    onClick={() => {
+                      if (!soundUnlocked) {
+                        setSoundUnlocked(true);
+                        setUserMuted(false);
+                      } else {
+                        setUserMuted((m) => !m);
+                      }
+                    }}
                     className="w-11 h-11 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center cursor-pointer"
                     aria-label={isMuted ? 'Unmute' : 'Mute'}
                   >
@@ -1084,6 +1398,31 @@ export function MirexTVView({
                     <span className="sr-only">Creator or Owner</span>
                   )}
                 </div>
+
+                {/* Slim Interactive Seek Progress Bar */}
+                <VideoProgressBar
+                  currentTime={slideProg.currentTime}
+                  duration={slideProg.duration}
+                  trimStartSec={video.trimStartSec || 0}
+                  trimEndSec={video.trimEndSec || 0}
+                  onSeek={(targetSec) => {
+                    const el = videoRefs.current[slide.id];
+                    if (!el) return;
+                    try {
+                      el.currentTime = targetSec;
+                      playbackTimesRef.current[slide.id] = targetSec;
+                      setProgressBySlideId((prev) => ({
+                        ...prev,
+                        [slide.id]: {
+                          currentTime: targetSec,
+                          duration: prev[slide.id]?.duration || el.duration || 0,
+                        },
+                      }));
+                    } catch {
+                      // ignore seek error
+                    }
+                  }}
+                />
 
                 {/* Desktop / Accessibility Up-Down Swipe Arrows */}
                 {slides.length > 1 && (
@@ -1388,7 +1727,7 @@ export function MirexTVView({
                   <span>Boost Video — 10,000 UGX</span>
                 </h4>
                 <p className="text-[11px] text-white/65">
-                  Promotes your video to the top of Mirex TV for 24 hours
+                  Promotes your video to the top of Mirex Vibes for 24 hours
                 </p>
               </div>
               <button
@@ -1635,7 +1974,7 @@ export function MirexTVView({
                     <p className="text-xs text-white/60">
                       {creatorModalStats.activeCrown
                         ? `Current Prom ${creatorModalStats.activeCrown.role === 'queen' ? 'Queen' : 'King'} · ${creatorModalStats.activeCrown.conversationTitle}`
-                        : 'Mirex TV Creator'}
+                        : 'Mirex Vibes Creator'}
                     </p>
                   </div>
                 </div>

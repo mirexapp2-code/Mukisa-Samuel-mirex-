@@ -8,8 +8,10 @@ const IDB_NAME = 'mirex_tv_media_db';
 const IDB_VERSION = 1;
 const IDB_STORE = 'videos';
 const IDB_PREFIX = 'idb://';
+const CACHE_KEY_PREFIX = 'url_cache_';
 
 const memoryUrlCache = new Map<string, string>();
+const warmingUrls = new Set<string>();
 
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -27,6 +29,34 @@ function openMediaDb(): Promise<IDBDatabase> {
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
   });
+}
+
+function getStorageKeyForUrl(url: string): string {
+  if (url.startsWith(IDB_PREFIX)) return url.slice(IDB_PREFIX.length);
+  return `${CACHE_KEY_PREFIX}${url}`;
+}
+
+export async function cacheVideoBlobForUrl(url: string, blob: Blob): Promise<string> {
+  if (!url || !(blob instanceof Blob) || blob.size === 0) return url;
+  const existing = memoryUrlCache.get(url);
+  if (existing) return existing;
+
+  const objectUrl = URL.createObjectURL(blob);
+  memoryUrlCache.set(url, objectUrl);
+
+  try {
+    const db = await openMediaDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(blob, getStorageKeyForUrl(url));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error('IndexedDB write failed'));
+    });
+    db.close();
+  } catch {
+    // Keep memory ObjectURL active for instant playback even if IndexedDB quota is full
+  }
+  return objectUrl;
 }
 
 export async function saveLocalVideoBlob(id: string, blob: Blob): Promise<string> {
@@ -54,12 +84,11 @@ export async function saveLocalVideoBlob(id: string, blob: Blob): Promise<string
 
 export async function resolvePlayableMediaUrl(url: string): Promise<string> {
   if (!url) return '';
-  if (!url.startsWith(IDB_PREFIX)) return url;
 
   const cached = memoryUrlCache.get(url);
   if (cached) return cached;
 
-  const key = url.slice(IDB_PREFIX.length);
+  const key = getStorageKeyForUrl(url);
   try {
     const db = await openMediaDb();
     const blob = await new Promise<Blob | undefined>((resolve, reject) => {
@@ -78,13 +107,40 @@ export async function resolvePlayableMediaUrl(url: string): Promise<string> {
   } catch {
     // Ignore IndexedDB lookup failure
   }
-  return '';
+
+  if (url.startsWith(IDB_PREFIX)) return '';
+
+  // Warm cache in background for remote HTTP/Firebase Storage/server video URLs
+  if (!warmingUrls.has(url) && (url.startsWith('http') || url.startsWith('/uploads/'))) {
+    warmingUrls.add(url);
+    void fetch(url)
+      .then((res) => {
+        if (!res.ok) return null;
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        if (!ct.startsWith('video/') && !ct.includes('octet-stream')) return null;
+        return res.blob();
+      })
+      .then((blob) => {
+        if (blob && blob.size > 0 && blob.size <= MAX_TV_VIDEO_BYTES) {
+          return cacheVideoBlobForUrl(url, blob);
+        }
+        return undefined;
+      })
+      .catch(() => {})
+      .finally(() => {
+        warmingUrls.delete(url);
+      });
+  }
+
+  return url;
 }
 
 export function getCachedPlayableMediaUrl(url: string): string {
   if (!url) return '';
+  const mem = memoryUrlCache.get(url);
+  if (mem) return mem;
   if (!url.startsWith(IDB_PREFIX)) return url;
-  return memoryUrlCache.get(url) || '';
+  return '';
 }
 
 export function useResolvedMediaUrl(url: string): string {
@@ -95,13 +151,15 @@ export function useResolvedMediaUrl(url: string): string {
       setResolved('');
       return;
     }
-    if (!url.startsWith(IDB_PREFIX)) {
-      setResolved(url);
-      return;
-    }
     const cached = memoryUrlCache.get(url);
     if (cached) {
       setResolved(cached);
+      return;
+    }
+    if (!url.startsWith(IDB_PREFIX)) {
+      setResolved(url);
+      // Warm cache in background for instant future tab switches
+      void resolvePlayableMediaUrl(url);
       return;
     }
     let cancelled = false;

@@ -92,7 +92,7 @@ export function ShareToMirexModal({
     if (mode === 'outgoing' && outgoingVideo) {
       const origin = typeof window !== 'undefined' ? window.location.origin : '';
       const link = `${origin}/?tv=${encodeURIComponent(outgoingVideo.id)}`;
-      return `🎬 ${outgoingVideo.creatorName} on Mirex TV: "${outgoingVideo.caption || 'Watch this video!'}"\n${link}`;
+      return `🎬 ${outgoingVideo.creatorName} on Mirex Vibes: "${outgoingVideo.caption || 'Watch this video!'}"\n${link}`;
     }
     if (incomingPayload) {
       return [incomingPayload.title, incomingPayload.text, incomingPayload.url]
@@ -133,7 +133,7 @@ export function ShareToMirexModal({
     }
     if (platform === 'native' && navigator.share) {
       try {
-        await navigator.share({ title: 'Mirex TV', text: shareText, url: shareUrl });
+        await navigator.share({ title: 'Mirex Vibes', text: shareText, url: shareUrl });
         return;
       } catch {
         return;
@@ -155,7 +155,7 @@ export function ShareToMirexModal({
       await navigator.clipboard?.writeText(shareText).catch(() => {});
       if (navigator.share) {
         try {
-          await navigator.share({ title: 'Share on Mirex TV', text: shareText, url: shareUrl });
+          await navigator.share({ title: 'Share on Mirex Vibes', text: shareText, url: shareUrl });
           return;
         } catch {
           // fallback below
@@ -336,7 +336,7 @@ export function ShareToMirexModal({
                       <Film className="w-5 h-5" />
                     </span>
                     <div className="min-w-0">
-                      <p className="text-xs font-extrabold text-[#25D366]">Mirex TV</p>
+                      <p className="text-xs font-extrabold text-[#25D366]">Mirex Vibes</p>
                       <p className="text-[11px] text-white/75 truncate">Post to video feed</p>
                     </div>
                   </button>

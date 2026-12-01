@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
 import { getDatabase, type Database } from 'firebase/database';
+import { getStorage } from 'firebase/storage';
 import {
   doc,
   getDocFromServer,
@@ -63,6 +64,7 @@ try {
 
 export const db = firestoreInstance;
 export const auth = getAuth(app);
+export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 

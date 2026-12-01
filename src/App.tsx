@@ -167,6 +167,7 @@ function MirexApp() {
   const [goldModalOpen, setGoldModalOpen] = useState(false);
   const [promModalOpen, setPromModalOpen] = useState(false);
   const [mirexTVOpen, setMirexTVOpen] = useState(false);
+  const [mirexTVMounted, setMirexTVMounted] = useState(false);
   const [deepLinkVideoId, setDeepLinkVideoId] = useState<string | null>(null);
   const [incomingSharePayload, setIncomingSharePayload] =
     useState<IncomingSharePayload | null>(null);
@@ -174,6 +175,12 @@ function MirexApp() {
     file: File | null;
     caption: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (mirexTVOpen) {
+      setMirexTVMounted(true);
+    }
+  }, [mirexTVOpen]);
 
   const mirexTV = useMirexTV({
     firebaseUser: store.firebaseUser,
@@ -406,6 +413,11 @@ function MirexApp() {
     [store.activeConvId, store.conversations]
   );
   const isChatScreen = Boolean(activeConversation) || activeTab === 'livechat';
+  const isMirexTVVisible =
+    mirexTVOpen &&
+    activeTab === 'updates' &&
+    overlayView === null &&
+    !activeConversation;
 
   // Clean browser/device Back navigation across open overlays & active chat
   useEffect(() => {
@@ -736,53 +748,6 @@ function MirexApp() {
             mirexTVOpen={mirexTVOpen}
             onOpenMirexTV={setMirexTVOpen}
             mirexTVVideoCount={mirexTV.videos.length}
-            mirexTVElement={
-              <MirexTVView
-                currentUid={store.currentUid}
-                userPublic={store.userPublic}
-                isCloudMode={store.isCloudMode}
-                videos={mirexTV.videos}
-                followingUidSet={mirexTV.followingUidSet}
-                activeAds={mirexTV.activeAds}
-                allAds={mirexTV.ads}
-                reports={mirexTV.reports}
-                ownerLedger={mirexTV.ownerLedger}
-                ownerRevenueSummary={mirexTV.ownerRevenueSummary}
-                isOwnerAdmin={mirexTV.isOwnerAdmin}
-                promCreatorUidSet={mirexTV.promCreatorUidSet}
-                rewardProfile={rewards.rewardProfile}
-                officialGroups={groupsAndProm.officialGroups}
-                communityGroups={groupsAndProm.communityGroups}
-                conversations={store.conversations}
-                initialVideoId={deepLinkVideoId}
-                pendingUploadFile={pendingTVUpload?.file || null}
-                pendingUploadCaption={pendingTVUpload?.caption || ''}
-                onClearPendingUpload={() => setPendingTVUpload(null)}
-                getCreatorStats={mirexTV.getCreatorStats}
-                onExitMirexTV={() => setMirexTVOpen(false)}
-                onPublishVideo={mirexTV.publishVideo}
-                onAlsoPostStatus={async (st) => {
-                  await store.createStatus(st);
-                }}
-                onIncrementView={mirexTV.incrementView}
-                onToggleLike={mirexTV.toggleLike}
-                onSubscribeComments={mirexTV.subscribeComments}
-                onAddComment={mirexTV.addComment}
-                onToggleFollow={mirexTV.toggleFollow}
-                onSendGift={mirexTV.sendCreatorGift}
-                onBoostVideo={mirexTV.boostVideo}
-                onReportVideo={mirexTV.reportVideo}
-                onDeleteVideo={mirexTV.deleteVideo}
-                onBlockUser={store.blockUser}
-                onCreateAd={mirexTV.createSponsoredAd}
-                onToggleAdActive={mirexTV.toggleAdActive}
-                onDeleteAd={mirexTV.deleteAd}
-                onSendToGroup={handleShareToMirexGroup}
-                onSendToDirectChat={handleShareToDirectChat}
-                onRequireSignIn={() => setAuthModalOpen(true)}
-                onNotify={store.notify}
-              />
-            }
           />
         );
       case 'communities':
@@ -1605,8 +1570,67 @@ function MirexApp() {
         onEndCall={rtc.endCall}
       />
 
-      {/* Global Music Mini Bar & Full Music Player Modal (Hidden completely on chat screen) */}
-      <MusicPlayerOverlay isChatScreen={isChatScreen} />
+      {/* Persistent Mirex Vibes Video Feed (Keep-alive across tab switches so playback resumes seamlessly) */}
+      {mirexTVMounted && (
+        <div
+          aria-hidden={!isMirexTVVisible}
+          className={
+            isMirexTVVisible
+              ? 'fixed inset-0 z-50'
+              : 'fixed inset-0 -z-10 opacity-0 pointer-events-none invisible'
+          }
+        >
+          <MirexTVView
+            currentUid={store.currentUid}
+            userPublic={store.userPublic}
+            isCloudMode={store.isCloudMode}
+            isVisible={isMirexTVVisible}
+            videos={mirexTV.videos}
+            followingUidSet={mirexTV.followingUidSet}
+            activeAds={mirexTV.activeAds}
+            allAds={mirexTV.ads}
+            reports={mirexTV.reports}
+            ownerLedger={mirexTV.ownerLedger}
+            ownerRevenueSummary={mirexTV.ownerRevenueSummary}
+            isOwnerAdmin={mirexTV.isOwnerAdmin}
+            promCreatorUidSet={mirexTV.promCreatorUidSet}
+            rewardProfile={rewards.rewardProfile}
+            officialGroups={groupsAndProm.officialGroups}
+            communityGroups={groupsAndProm.communityGroups}
+            conversations={store.conversations}
+            initialVideoId={deepLinkVideoId}
+            pendingUploadFile={pendingTVUpload?.file || null}
+            pendingUploadCaption={pendingTVUpload?.caption || ''}
+            onClearPendingUpload={() => setPendingTVUpload(null)}
+            getCreatorStats={mirexTV.getCreatorStats}
+            onExitMirexTV={() => setMirexTVOpen(false)}
+            onPublishVideo={mirexTV.publishVideo}
+            onAlsoPostStatus={async (st) => {
+              await store.createStatus(st);
+            }}
+            onIncrementView={mirexTV.incrementView}
+            onToggleLike={mirexTV.toggleLike}
+            onSubscribeComments={mirexTV.subscribeComments}
+            onAddComment={mirexTV.addComment}
+            onToggleFollow={mirexTV.toggleFollow}
+            onSendGift={mirexTV.sendCreatorGift}
+            onBoostVideo={mirexTV.boostVideo}
+            onReportVideo={mirexTV.reportVideo}
+            onDeleteVideo={mirexTV.deleteVideo}
+            onBlockUser={store.blockUser}
+            onCreateAd={mirexTV.createSponsoredAd}
+            onToggleAdActive={mirexTV.toggleAdActive}
+            onDeleteAd={mirexTV.deleteAd}
+            onSendToGroup={handleShareToMirexGroup}
+            onSendToDirectChat={handleShareToDirectChat}
+            onRequireSignIn={() => setAuthModalOpen(true)}
+            onNotify={store.notify}
+          />
+        </div>
+      )}
+
+      {/* Global Music Mini Bar & Full Music Player Modal (Hidden completely on chat screen & Mirex Vibes) */}
+      <MusicPlayerOverlay isChatScreen={isChatScreen || isMirexTVVisible} />
 
       {/* Photo Lightbox */}
       {lightboxPhoto && (

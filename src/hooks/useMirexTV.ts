@@ -9,14 +9,17 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType, toMillis } from '../lib/firebase';
+import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
+import { auth, db, handleFirestoreError, OperationType, storage, toMillis } from '../lib/firebase';
 import { compressImageFile, safeId } from '../lib/mediaUtils';
 import {
+  cacheVideoBlobForUrl,
   compressVideoToMaxBytes,
   MAX_TV_DURATION_SEC,
   MAX_TV_VIDEO_BYTES,
@@ -105,6 +108,73 @@ function saveLocal(key: string, val: unknown): void {
 
 const SERVER_CHUNK_SIZE_BYTES = 4 * 1024 * 1024; // 4 MB chunks stay safely under Cloud Run 32 MB limit
 
+function guessMediaExt(mime: string): string {
+  if (mime.includes('webm')) return 'webm';
+  if (mime.includes('quicktime') || mime.includes('mov')) return 'mov';
+  if (mime.includes('ogg')) return 'ogv';
+  if (mime.includes('3gpp')) return '3gp';
+  if (mime.includes('matroska')) return 'mkv';
+  if (mime.includes('png')) return 'png';
+  if (mime.includes('webp')) return 'webp';
+  if (mime.includes('jpeg') || mime.includes('jpg')) return 'jpg';
+  return 'mp4';
+}
+
+async function uploadToFirebaseStorage(
+  blob: Blob,
+  mime: string,
+  uid: string,
+  onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void
+): Promise<string | null> {
+  try {
+    const ext = guessMediaExt(mime);
+    const objectRef = storageRef(storage, `tv_videos/${uid}/${safeId('vid')}.${ext}`);
+    const uploadTask = uploadBytesResumable(objectRef, blob, {
+      contentType: mime || 'video/mp4',
+      cacheControl: 'public,max-age=31536000',
+    });
+
+    const downloadUrl = await new Promise<string>((resolve, reject) => {
+      let lastProgressAt = Date.now();
+      const stallWatch = window.setInterval(() => {
+        if (Date.now() - lastProgressAt > 15000) {
+          window.clearInterval(stallWatch);
+          try {
+            uploadTask.cancel();
+          } catch {
+            // ignore
+          }
+          reject(new Error('Firebase Storage upload stalled'));
+        }
+      }, 3000);
+
+      uploadTask.on(
+        'state_changed',
+        (snap) => {
+          lastProgressAt = Date.now();
+          if (snap.totalBytes > 0) {
+            const pct = Math.min(98, Math.round((snap.bytesTransferred / snap.totalBytes) * 100));
+            onProgress?.('uploading', pct);
+          }
+        },
+        (err) => {
+          window.clearInterval(stallWatch);
+          reject(err);
+        },
+        () => {
+          window.clearInterval(stallWatch);
+          void getDownloadURL(uploadTask.snapshot.ref).then(resolve).catch(reject);
+        }
+      );
+    });
+
+    onProgress?.('uploading', 100);
+    return downloadUrl;
+  } catch {
+    return null;
+  }
+}
+
 export async function uploadTVMediaFile(
   blob: Blob,
   onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void
@@ -125,7 +195,22 @@ export async function uploadTVMediaFile(
 
   const mime = (workingBlob.type || rawMime || 'video/mp4').split(';')[0].trim().toLowerCase();
 
-  // 1) Try Mirex Node server (direct for <= 16 MB, chunked 4 MB parts up to 100 MB)
+  // 1) Upload full video file to Firebase Storage when authenticated (persistent global CDN URL)
+  if (auth.currentUser?.uid) {
+    onProgress?.('uploading', 5);
+    const storageUrl = await uploadToFirebaseStorage(
+      workingBlob,
+      mime,
+      auth.currentUser.uid,
+      onProgress
+    );
+    if (storageUrl) {
+      await cacheVideoBlobForUrl(storageUrl, workingBlob);
+      return storageUrl;
+    }
+  }
+
+  // 2) Try Mirex Node server (direct for <= 16 MB, chunked 4 MB parts up to 100 MB)
   try {
     if (workingBlob.size <= 16 * 1024 * 1024) {
       onProgress?.('uploading', 25);
@@ -140,6 +225,7 @@ export async function uploadTVMediaFile(
       if (ct.includes('application/json')) {
         const json = (await resp.json()) as { url?: string; error?: string };
         if (resp.ok && json.url) {
+          await cacheVideoBlobForUrl(json.url, workingBlob);
           onProgress?.('uploading', 100);
           return json.url;
         }
@@ -188,6 +274,7 @@ export async function uploadTVMediaFile(
             if (doneResp.ok && doneCt.includes('application/json')) {
               const doneJson = (await doneResp.json()) as { url?: string };
               if (doneJson.url) {
+                await cacheVideoBlobForUrl(doneJson.url, workingBlob);
                 onProgress?.('uploading', 100);
                 return doneJson.url;
               }
@@ -203,7 +290,7 @@ export async function uploadTVMediaFile(
     // Fall through cleanly to persistent Mirex local IndexedDB storage on static hosts
   }
 
-  // 2) Persistent Mirex IndexedDB storage fallback (supports up to 100 MB on any host — never shows "server unavailable")
+  // 3) Persistent Mirex IndexedDB storage fallback (supports up to 100 MB on any host — never shows "server unavailable")
   onProgress?.('saving', 90);
   const localUrl = await saveLocalVideoBlob(safeId('vid'), workingBlob);
   onProgress?.('saving', 100);
@@ -694,7 +781,7 @@ export function useMirexTV({
         const next = [newVideo, ...videos];
         setVideos(next);
         saveLocal(LOCAL_TV_VIDEOS_KEY, next);
-        notify('Posted to Mirex TV!');
+        notify('Posted to Mirex Vibes!');
         return newVideo;
       }
 
@@ -706,7 +793,7 @@ export function useMirexTV({
         });
         // Optimistically insert so Video Feed displays it immediately
         setVideos((prev) => (prev.some((v) => v.id === videoId) ? prev : [newVideo, ...prev]));
-        notify('Posted to Mirex TV!');
+        notify('Posted to Mirex Vibes!');
         return newVideo;
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `tv_videos/${videoId}`);
@@ -717,7 +804,21 @@ export function useMirexTV({
 
   const incrementView = useCallback(
     async (video: MirexTVVideo) => {
+      const storageKey = `mirex_tv_viewed_v1_${currentUid}`;
+      const viewedList = loadLocal<string[]>(storageKey, []);
+      if (viewedList.includes(video.id)) {
+        return;
+      }
+
+      const markViewedLocally = () => {
+        const cur = loadLocal<string[]>(storageKey, []);
+        if (!cur.includes(video.id)) {
+          saveLocal(storageKey, [...cur, video.id].slice(-500));
+        }
+      };
+
       if (!isCloudMode || !firebaseUser) {
+        markViewedLocally();
         setVideos((prev) => {
           const next = prev.map((v) =>
             v.id === video.id ? { ...v, viewsCount: v.viewsCount + 1, updatedAt: Date.now() } : v
@@ -729,15 +830,34 @@ export function useMirexTV({
       }
 
       try {
-        await updateDoc(doc(db, 'tv_videos', video.id), {
-          viewsCount: video.viewsCount + 1,
-          updatedAt: serverTimestamp(),
+        const videoRef = doc(db, 'tv_videos', video.id);
+        const viewRef = doc(db, 'tv_videos', video.id, 'views', firebaseUser.uid);
+        await runTransaction(db, async (tx) => {
+          const viewSnap = await tx.get(viewRef);
+          if (viewSnap.exists()) {
+            return;
+          }
+          const videoSnap = await tx.get(videoRef);
+          if (!videoSnap.exists()) {
+            return;
+          }
+          const currentViews = Number(videoSnap.data().viewsCount || 0);
+          tx.set(viewRef, {
+            uid: firebaseUser.uid,
+            videoId: video.id,
+            watchedAt: serverTimestamp(),
+          });
+          tx.update(videoRef, {
+            viewsCount: currentViews + 1,
+            updatedAt: serverTimestamp(),
+          });
         });
+        markViewedLocally();
       } catch {
         // Ignore silent view increment race conflicts
       }
     },
-    [firebaseUser, isCloudMode]
+    [currentUid, firebaseUser, isCloudMode]
   );
 
   const toggleLike = useCallback(
@@ -1064,7 +1184,7 @@ export function useMirexTV({
             uid: firebaseUser.uid,
             type: 'video_boost',
             amountUgx: -TV_BOOST_PRICE_UGX,
-            description: `24h Video Boost (${params.video.caption.slice(0, 40) || 'Mirex TV'})`,
+            description: `24h Video Boost (${params.video.caption.slice(0, 40) || 'Mirex Vibes'})`,
             relatedUid: firebaseUser.uid,
             createdAt: serverTimestamp(),
           });
@@ -1088,7 +1208,7 @@ export function useMirexTV({
           }),
         ]);
 
-        notify('Video boosted to the top of Mirex TV for 24 hours!');
+        notify('Video boosted to the top of Mirex Vibes for 24 hours!');
         return true;
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `tv_videos/${params.video.id}`);
@@ -1149,7 +1269,7 @@ export function useMirexTV({
       }
       try {
         await deleteDoc(doc(db, 'tv_videos', video.id));
-        notify('Video deleted from Mirex TV.');
+        notify('Video deleted from Mirex Vibes.');
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `tv_videos/${video.id}`);
       }

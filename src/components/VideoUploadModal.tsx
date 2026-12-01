@@ -363,7 +363,7 @@ export function VideoUploadModal({
     setUploadProgressLabel(
       mediaBlob.size > MAX_TV_VIDEO_BYTES
         ? 'Auto-compressing video under 100 MB...'
-        : 'Uploading to Mirex TV...'
+        : 'Uploading to Mirex Vibes...'
     );
     try {
       const grp = allGroups.find((g) => g.id === selectedGroupId);
@@ -389,7 +389,7 @@ export function VideoUploadModal({
           } else if (stage === 'uploading') {
             setUploadProgressLabel(`Uploading video... ${pct}%`);
           } else {
-            setUploadProgressLabel('Saving to Mirex TV...');
+            setUploadProgressLabel('Saving to Mirex Vibes...');
           }
         },
       });
@@ -400,12 +400,12 @@ export function VideoUploadModal({
           await onAlsoPostStatus({
             type: 'image',
             mediaUrl: thumb,
-            caption: caption.trim() || 'Posted a new video on Mirex TV!',
+            caption: caption.trim() || 'Posted a new video on Mirex Vibes!',
           });
         } else {
           await onAlsoPostStatus({
             type: 'text',
-            caption: caption.trim() || 'Just uploaded a new video on Mirex TV!',
+            caption: caption.trim() || 'Just uploaded a new video on Mirex Vibes!',
             bgColor: '#075E54',
           });
         }
@@ -448,7 +448,7 @@ export function VideoUploadModal({
 
         <div className="text-center">
           <p className="text-sm font-extrabold tracking-tight">
-            {step === 'source' ? 'Record or Pick Video' : 'Edit & Post to Mirex TV'}
+            {step === 'source' ? 'Record or Pick Video' : 'Edit & Post to Mirex Vibes'}
           </p>
           <p className="text-[11px] text-white/60">
             Max {DURATION_OPTIONS.find((d) => d.sec === durationLimitSec)?.label} · Up to {MAX_TV_VIDEO_MB} MB
@@ -838,7 +838,7 @@ export function VideoUploadModal({
                 onChange={(e) => setSelectedGroupId(e.target.value)}
                 className="w-full h-11 px-3 rounded-xl bg-[#12161B] border border-white/10 text-sm text-white focus:outline-none focus:border-[#25D366]"
               >
-                <option value="">General Mirex TV Feed</option>
+                <option value="">General Mirex Vibes Feed</option>
                 {officialGroups.map((g) => (
                   <option key={g.id} value={g.id}>
                     ⭐ {g.title} (Official)
@@ -893,7 +893,7 @@ export function VideoUploadModal({
               className="w-full py-3.5 rounded-2xl bg-[#25D366] hover:brightness-95 text-[#052814] font-extrabold text-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
             >
               {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4" />}
-              <span>{publishing ? uploadProgressLabel || 'Uploading Video...' : 'Post to Mirex TV'}</span>
+              <span>{publishing ? uploadProgressLabel || 'Uploading Video...' : 'Post to Mirex Vibes'}</span>
             </button>
           </div>
         </div>

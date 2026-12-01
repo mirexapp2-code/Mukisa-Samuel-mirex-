@@ -540,6 +540,17 @@
       },
       "required": ["id", "videoId", "authorId", "authorName", "authorPhotoUrl", "text", "createdAt"]
     },
+    "MirexTVViewRecord": {
+      "title": "MirexTVViewRecord",
+      "description": "Unique-per-user >3s watch record for real view counting in Mirex Vibes.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "videoId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "watchedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "videoId", "watchedAt"]
+    },
     "MirexTVFollow": {
       "title": "MirexTVFollow",
       "description": "Creator follow relationship in Mirex TV.",
@@ -745,6 +756,10 @@
     "/tv_videos/{videoId}/comments/{commentId}": {
       "schema": { "$ref": "#/entities/MirexTVComment" },
       "description": "Comments on Mirex TV videos."
+    },
+    "/tv_videos/{videoId}/views/{viewerUid}": {
+      "schema": { "$ref": "#/entities/MirexTVViewRecord" },
+      "description": "Unique-per-user watch records ensuring 1 real view per user (>3s)."
     },
     "/tv_follows/{followId}": {
       "schema": { "$ref": "#/entities/MirexTVFollow" },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
@@ -31,6 +31,7 @@ import {
   formatChatTime,
   formatRelativeStatusTime,
 } from '../lib/mediaUtils';
+import { useResolvedMediaUrl } from '../lib/videoMedia';
 import {
   findTeamGroupByTitle,
   PINNED_OFFICIAL_TEAM_IDS,
@@ -49,6 +50,19 @@ import type {
 } from '../types/mirex';
 import { Avatar } from './Avatar';
 import { TeamLogoAvatar } from './TeamLogoAvatar';
+
+function ResolvedInlineVideo({ rawSrc }: { rawSrc: string }) {
+  const src = useResolvedMediaUrl(rawSrc);
+  return (
+    <video
+      controls
+      playsInline
+      preload="auto"
+      src={src || undefined}
+      className="w-full max-h-56 bg-black"
+    />
+  );
+}
 
 interface StatusViewProps {
   statuses: StatusUpdate[];
@@ -93,7 +107,6 @@ interface StatusViewProps {
   mirexTVOpen?: boolean;
   onOpenMirexTV?: (open: boolean) => void;
   mirexTVVideoCount?: number;
-  mirexTVElement?: ReactNode;
 }
 
 const TEXT_STATUS_COLORS = [
@@ -132,7 +145,6 @@ export function StatusView({
   mirexTVOpen = false,
   onOpenMirexTV,
   mirexTVVideoCount = 0,
-  mirexTVElement,
 }: StatusViewProps) {
   const [viewerIndex, setViewerIndex] = useState<number | null>(null);
   const [replying, setReplying] = useState(false);
@@ -723,12 +735,6 @@ export function StatusView({
         </div>
       )}
 
-      {mirexTVOpen && (
-        <div className="fixed inset-0 z-50 animate-in slide-in-from-bottom duration-300">
-          {mirexTVElement}
-        </div>
-      )}
-
       {showSearch && (
         <div className="px-4 pb-2.5 shrink-0">
           <div className="flex items-center gap-2 px-3.5 h-10 rounded-full bg-[#F0F2F5] dark:bg-[#202C33]">
@@ -1289,7 +1295,7 @@ export function StatusView({
                     className="rounded-2xl overflow-hidden bg-[#F6F8FA] dark:bg-[#1B272E] border border-black/8 dark:border-white/10"
                   >
                     {entry.mediaUrl ? (
-                      <video controls src={entry.mediaUrl} className="w-full max-h-56 bg-black" />
+                      <ResolvedInlineVideo rawSrc={entry.mediaUrl} />
                     ) : null}
                     <div className="px-3 py-2 flex items-center justify-between gap-2">
                       <div className="min-w-0">

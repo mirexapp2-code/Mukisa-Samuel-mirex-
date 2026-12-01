@@ -545,6 +545,16 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidMirexTVViewRecord(data, videoId, viewerUid) {
+      return data.keys().hasAll(['uid', 'videoId', 'watchedAt'])
+        && data.keys().hasOnly(['uid', 'videoId', 'watchedAt'])
+        && data.uid == viewerUid
+        && isValidId(data.uid)
+        && data.videoId == videoId
+        && isValidId(data.videoId)
+        && data.watchedAt is timestamp;
+    }
+
     function isValidMirexTVFollow(data, followId) {
       return data.keys().hasAll(['id', 'followerUid', 'targetUid', 'createdAt'])
         && data.keys().hasOnly(['id', 'followerUid', 'targetUid', 'createdAt'])
@@ -1266,9 +1276,11 @@ service cloud.firestore {
                 && !(request.auth.uid in incoming().likedByIds)
                 && existing().likedByIds.hasAll(incoming().likedByIds))
             )) ||
-          // Action 2: View count +1
+          // Action 2: Unique-per-user view count +1
           (incoming().diff(existing()).affectedKeys().hasOnly(['viewsCount', 'updatedAt'])
-            && incoming().viewsCount == existing().viewsCount + 1) ||
+            && incoming().viewsCount == existing().viewsCount + 1
+            && !exists(/databases/$(database)/documents/tv_videos/$(videoId)/views/$(request.auth.uid))
+            && existsAfter(/databases/$(database)/documents/tv_videos/$(videoId)/views/$(request.auth.uid))) ||
           // Action 3: Comment count +1
           (incoming().diff(existing()).affectedKeys().hasOnly(['commentsCount', 'updatedAt'])
             && incoming().commentsCount == existing().commentsCount + 1) ||
@@ -1299,6 +1311,15 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isVerified() && isValidId(videoId) && isValidId(commentId)
           && (existing().authorId == request.auth.uid || isAdmin());
+      }
+
+      match /views/{viewerUid} {
+        allow get: if isSignedIn() && isValidId(videoId) && isOwner(viewerUid);
+        allow list: if isAdmin() && isValidId(videoId);
+        allow create: if isVerified() && isValidId(videoId) && isOwner(viewerUid)
+          && isValidMirexTVViewRecord(incoming(), videoId, viewerUid)
+          && incoming().watchedAt == request.time;
+        allow update, delete: if false;
       }
     }
 
