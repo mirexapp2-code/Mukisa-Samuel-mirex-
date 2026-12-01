@@ -91,6 +91,7 @@ import { computeGroupWeeklyStats } from '../hooks/useRewardsAndWorld';
 import { decodeStickerToken, encodeStickerToken } from '../lib/stickerCatalog';
 import { Avatar } from './Avatar';
 import { PromPaymentModal } from './PromPaymentModal';
+import type { PaymentGatewayId } from '../lib/paymentApi';
 import { StickerPickerOverlay } from './StickerTrayAndStore';
 
 interface ChatWindowProps {
@@ -192,6 +193,8 @@ interface ChatWindowProps {
     gender: 'male' | 'female';
     provider: 'mtn' | 'airtel';
     paymentRef: string;
+    transactionId?: string;
+    gateway?: PaymentGatewayId;
   }) => Promise<PromCrown>;
   onNotify?: (msg: string) => void;
 }

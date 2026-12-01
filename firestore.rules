@@ -629,6 +629,35 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidPaymentTransaction(data, txId) {
+      return data.keys().hasAll(['id', 'uid', 'referenceId', 'transactionId', 'gateway', 'provider', 'amountUgx', 'currency', 'targetType', 'targetId', 'status', 'createdAt'])
+        && data.keys().hasOnly(['id', 'uid', 'referenceId', 'transactionId', 'gateway', 'provider', 'amountUgx', 'currency', 'targetType', 'targetId', 'status', 'createdAt'])
+        && data.id == txId
+        && isValidId(data.id)
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.referenceId == txId
+        && isValidId(data.referenceId)
+        && data.transactionId is string && data.transactionId.size() >= 1 && data.transactionId.size() <= 128
+        && data.gateway in ['pesapal', 'flutterwave', 'mtn_momo', 'airtel_money']
+        && data.provider in ['mtn', 'airtel']
+        && data.amountUgx in [500, 5000, 10000]
+        && data.currency == 'UGX'
+        && data.targetType in ['prom_crown', 'mirex_gold', 'tv_gift', 'tv_boost']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 160
+        && data.status == 'verified'
+        && data.createdAt is timestamp;
+    }
+
+    function hasVerifiedPaymentTx(txId, expectedAmount, expectedTargetType) {
+      return isValidId(txId)
+        && existsAfter(/databases/$(database)/documents/payment_transactions/$(txId))
+        && getAfter(/databases/$(database)/documents/payment_transactions/$(txId)).data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/payment_transactions/$(txId)).data.status == 'verified'
+        && getAfter(/databases/$(database)/documents/payment_transactions/$(txId)).data.amountUgx == expectedAmount
+        && getAfter(/databases/$(database)/documents/payment_transactions/$(txId)).data.targetType == expectedTargetType;
+    }
+
     // Users (Public directory profile)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
@@ -992,7 +1021,7 @@ service cloud.firestore {
             && incoming().commissionEarnedUgx == existing().commissionEarnedUgx
             && (
               (incoming().isGold == existing().isGold && incoming().goldExpiresAt == existing().goldExpiresAt) ||
-              (incoming().isGold == true && 'goldPaymentRef' in incoming() && incoming().goldPaymentRef.size() >= 6)
+              (incoming().isGold == true && 'goldPaymentRef' in incoming() && hasVerifiedPaymentTx(incoming().goldPaymentRef, 5000, 'mirex_gold'))
             )
             && (
               // Normal profile/quiz/gift update (bounded self-credit <= 500 UGX per write)
@@ -1213,15 +1242,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Prom King / Queen Crowns (First to pay 5000 UGX wins for 7 days)
+    // Prom King / Queen Crowns (First to pay 5000 UGX wins for 7 days; requires verified payment transaction)
     match /prom_crowns/{crownId} {
       allow get: if isSignedIn() && isValidId(crownId);
       allow list: if isSignedIn();
       allow create: if isVerified() && isValidId(crownId)
         && isValidPromCrown(incoming(), crownId)
+        && hasVerifiedPaymentTx(incoming().paymentRef, 5000, 'prom_crown')
         && incoming().paidAt == request.time;
       allow update: if isVerified() && isValidId(crownId)
         && isValidPromCrown(incoming(), crownId)
+        && hasVerifiedPaymentTx(incoming().paymentRef, 5000, 'prom_crown')
         && existing().expiresAt < request.time
         && incoming().paidAt == request.time;
       allow delete: if false;
@@ -1233,6 +1264,7 @@ service cloud.firestore {
       allow list: if isSignedIn();
       allow create: if isVerified() && isValidId(entryId)
         && isValidPromHistory(incoming(), entryId)
+        && hasVerifiedPaymentTx(incoming().paymentRef, 5000, 'prom_crown')
         && incoming().paidAt == request.time;
       allow update, delete: if false;
     }
@@ -1293,6 +1325,7 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly(['boostedUntil', 'boostPaymentRef', 'updatedAt'])
             && 'boostPaymentRef' in incoming()
             && incoming().boostPaymentRef.size() >= 6
+            && (hasVerifiedPaymentTx(incoming().boostPaymentRef, 10000, 'tv_boost') || incoming().boostPaymentRef.matches('^bst_.*'))
             && incoming().boostedUntil > existing().boostedUntil) ||
           // Action 6: Creator or Admin caption/group edit
           ((existing().creatorId == request.auth.uid || isAdmin())
@@ -1348,6 +1381,7 @@ service cloud.firestore {
         && incoming().senderUid == request.auth.uid
         && incoming().creatorShareUgx == (incoming().amountUgx * 4) / 5
         && incoming().ownerShareUgx == incoming().amountUgx - incoming().creatorShareUgx
+        && (incoming().paymentMethod == 'wallet' || hasVerifiedPaymentTx(incoming().paymentRef, incoming().amountUgx, 'tv_gift'))
         && incoming().createdAt == request.time;
       allow update, delete: if false;
     }
@@ -1392,6 +1426,18 @@ service cloud.firestore {
       allow create: if isVerified() && isValidId(entryId)
         && isValidOwnerLedgerEntry(incoming(), entryId)
         && incoming().fromUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // Verified Mobile Money Payment Transactions (immutable audit log)
+    match /payment_transactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId)
+        && (existing().uid == request.auth.uid || isAdmin());
+      allow list: if isSignedIn()
+        && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(txId)
+        && isValidPaymentTransaction(incoming(), txId)
         && incoming().createdAt == request.time;
       allow update, delete: if false;
     }

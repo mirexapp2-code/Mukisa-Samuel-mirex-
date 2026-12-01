@@ -22,6 +22,14 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import {
+  checkMomoPaymentStatus,
+  clearPendingMomoCheckout,
+  initiateMomoPayment,
+  loadPendingMomoCheckout,
+  type MoMoProvider,
+  type PaymentGatewayId,
+} from '../lib/paymentApi';
 import type {
   DailyQuizQuestion,
   LiveNewsItem,
@@ -692,7 +700,10 @@ interface MirexGoldModalProps {
   isGoldActive: boolean;
   rewardProfile: RewardProfile | null;
   isSignedIn: boolean;
-  onActivateGold: (paymentRef: string) => Promise<void>;
+  onActivateGold: (
+    paymentRef: string,
+    meta?: { transactionId?: string; gateway?: PaymentGatewayId; provider?: MoMoProvider }
+  ) => Promise<void>;
   onSelectGoldWallpaper?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -713,8 +724,19 @@ export const MirexGoldModal: React.FC<MirexGoldModalProps> = ({
   const [phone, setPhone] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [pendingRef, setPendingRef] = useState<string>('');
+  const [checkoutToken, setCheckoutToken] = useState<string>('');
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMsg, setErrorMsg] = useState<string>('');
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const pending = loadPendingMomoCheckout();
+    if (pending && pending.targetType === 'mirex_gold') {
+      setPendingRef(pending.referenceId);
+      setCheckoutToken(pending.checkoutToken);
+      setProvider(pending.provider);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -727,42 +749,26 @@ export const MirexGoldModal: React.FC<MirexGoldModalProps> = ({
     setErrorMsg('');
     setStatusMessage('');
     try {
-      const resp = await fetch('/api/payments/momo/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider,
-          phone,
-          uid: currentUid,
-          displayName,
-        }),
+      const result = await initiateMomoPayment({
+        provider,
+        phone,
+        displayName,
+        amountUgx: 5000,
+        targetType: 'mirex_gold',
+        targetId: currentUid,
+        purpose: 'Mirex Gold 1 Month',
       });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        setErrorMsg('Mobile Money checkout requires the Mirex payment backend server.');
-        return;
+      setPendingRef(result.referenceId);
+      setCheckoutToken(result.checkoutToken);
+      setStatusMessage(result.message);
+      if (result.redirectUrl) {
+        onNotify('Redirecting to Mobile Money checkout...');
+        window.location.assign(result.redirectUrl);
       }
-      const data = (await resp.json()) as {
-        referenceId?: string;
-        message?: string;
-        redirectUrl?: string | null;
-        error?: string;
-      };
-      if (!resp.ok) {
-        setErrorMsg(data.error || 'Could not initiate Mobile Money payment.');
-        return;
-      }
-      if (data.referenceId) {
-        setPendingRef(data.referenceId);
-        setStatusMessage(
-          data.message || 'Check your phone to approve the 5,000 UGX Mobile Money prompt.'
-        );
-        if (data.redirectUrl) {
-          onNotify('Follow the payment verification link to complete.');
-        }
-      }
-    } catch {
-      setErrorMsg('Unable to reach payment server. Check your connection.');
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to reach payment server. Check your connection.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -773,23 +779,32 @@ export const MirexGoldModal: React.FC<MirexGoldModalProps> = ({
     setSubmitting(true);
     setErrorMsg('');
     try {
-      const resp = await fetch(`/api/payments/momo/status/${encodeURIComponent(pendingRef)}`);
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        setErrorMsg('Mobile Money verification server unavailable on this host.');
+      const pending = loadPendingMomoCheckout();
+      const params = new URLSearchParams(window.location.search);
+      const stRes = await checkMomoPaymentStatus({
+        referenceId: pendingRef,
+        checkoutToken: checkoutToken || pending?.checkoutToken,
+        orderTrackingId: params.get('OrderTrackingId') || undefined,
+      });
+      if (stRes.error) {
+        setErrorMsg(stRes.error);
         return;
       }
-      const data = (await resp.json()) as { status?: string; error?: string };
-      if (!resp.ok) {
-        setErrorMsg(data.error || 'Verification failed.');
-        return;
-      }
-      if (data.status === 'SUCCESSFUL') {
-        await onActivateGold(pendingRef);
+      if (stRes.status === 'SUCCESSFUL' && stRes.receipt) {
+        await onActivateGold(stRes.receipt.referenceId, {
+          transactionId: stRes.receipt.transactionId,
+          gateway: stRes.receipt.gateway,
+          provider: stRes.receipt.provider,
+        });
+        clearPendingMomoCheckout();
         setPendingRef('');
-        setStatusMessage('Payment verified! Mirex Gold is now active.');
-      } else if (data.status === 'FAILED') {
-        setErrorMsg('Payment was declined or failed. Please try again.');
+        setCheckoutToken('');
+        setStatusMessage(
+          `Payment verified (TX ${stRes.receipt.transactionId})! Mirex Gold is now active.`
+        );
+      } else if (stRes.status === 'FAILED' || stRes.status === 'CANCELLED') {
+        clearPendingMomoCheckout();
+        setErrorMsg(stRes.reason || 'Payment was declined or failed. Please try again.');
       } else {
         setStatusMessage('Payment still pending — approve the prompt on your phone and tap Verify.');
       }

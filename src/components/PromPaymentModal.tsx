@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Crown, Loader2, ShieldCheck, Smartphone, X } from 'lucide-react';
+import {
+  checkMomoPaymentStatus,
+  clearPendingMomoCheckout,
+  getMomoGatewayConfig,
+  initiateMomoPayment,
+  loadPendingMomoCheckout,
+  type PaymentGatewayId,
+  type VerifiedMomoPaymentReceipt,
+} from '../lib/paymentApi';
 import type { PromCrown } from '../types/mirex';
 
 export interface PromTargetOption {
@@ -30,6 +39,8 @@ interface PromPaymentModalProps {
     gender: 'male' | 'female';
     provider: 'mtn' | 'airtel';
     paymentRef: string;
+    transactionId?: string;
+    gateway?: PaymentGatewayId;
   }) => Promise<PromCrown>;
   onRequireSignIn?: () => void;
 }
@@ -97,6 +108,8 @@ export function PromPaymentModal({
   const [phone, setPhone] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [pollingRef, setPollingRef] = useState<string | null>(null);
+  const [checkoutToken, setCheckoutToken] = useState<string>('');
+  const [gatewayConfigured, setGatewayConfigured] = useState<boolean | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [claimedCrown, setClaimedCrown] = useState<PromCrown | null>(null);
@@ -104,6 +117,7 @@ export function PromPaymentModal({
   useEffect(() => {
     if (!open) {
       setPollingRef(null);
+      setCheckoutToken('');
       setStatusMsg(null);
       setErrorMsg(null);
       setClaimedCrown(null);
@@ -114,6 +128,54 @@ export function PromPaymentModal({
       setGender(
         activeTarget.chatType === 'group' && resolvedKing && !resolvedQueen ? 'female' : 'male'
       );
+      void getMomoGatewayConfig().then((cfg) => setGatewayConfigured(cfg.configured));
+
+      // Resume redirect verification (e.g. Pesapal / Flutterwave callback return)
+      const pending = loadPendingMomoCheckout();
+      if (pending && pending.targetType === 'prom_crown') {
+        setPollingRef(pending.referenceId);
+        setCheckoutToken(pending.checkoutToken);
+        setProvider(pending.provider);
+        if (pending.meta?.conversationId) {
+          setSelectedTargetId(pending.meta.conversationId);
+        }
+        if (pending.meta?.gender === 'female' || pending.meta?.gender === 'male') {
+          setGender(pending.meta.gender);
+        }
+        const params = new URLSearchParams(window.location.search);
+        const orderTrackingId = params.get('OrderTrackingId') || '';
+        const returnedRef = params.get('mirexPayRef') || params.get('tx_ref') || '';
+        if (orderTrackingId || returnedRef === pending.referenceId) {
+          setSubmitting(true);
+          setStatusMsg('Verifying your Mobile Money transaction...');
+          void checkMomoPaymentStatus({
+            referenceId: pending.referenceId,
+            checkoutToken: pending.checkoutToken,
+            orderTrackingId: orderTrackingId || undefined,
+          })
+            .then(async (res) => {
+              if (res.status === 'SUCCESSFUL' && res.receipt) {
+                const won = await claimTargetCrown(res.receipt, pending.meta);
+                clearPendingMomoCheckout();
+                setClaimedCrown(won);
+                setStatusMsg(
+                  `Payment verified (TX ${res.receipt.transactionId})! Crown awarded for 7 days!`
+                );
+                setPollingRef(null);
+              } else if (res.status === 'FAILED' || res.status === 'CANCELLED') {
+                clearPendingMomoCheckout();
+                setErrorMsg(res.reason || res.error || 'Payment was declined or cancelled.');
+                setPollingRef(null);
+              } else {
+                setStatusMsg('Awaiting final Mobile Money confirmation. Tap Check Status.');
+              }
+            })
+            .catch((err) => {
+              setErrorMsg(err instanceof Error ? err.message : 'Failed to verify payment.');
+            })
+            .finally(() => setSubmitting(false));
+        }
+      }
     }
   }, [open, conversationId, selectableTargets, activeTarget.chatType, resolvedKing, resolvedQueen]);
 
@@ -131,17 +193,33 @@ export function PromPaymentModal({
         ? Boolean(resolvedKing)
         : Boolean(resolvedQueen));
 
-  const claimTargetCrown = async (paymentRef: string) => {
+  const claimTargetCrown = async (
+    receipt: VerifiedMomoPaymentReceipt,
+    overrideMeta?: Record<string, string>
+  ) => {
+    const targetConvId = overrideMeta?.conversationId || activeTarget.id;
+    const targetTitle = overrideMeta?.conversationTitle || activeTarget.title;
+    const targetChatType =
+      overrideMeta?.chatType === 'direct' || overrideMeta?.chatType === 'group'
+        ? overrideMeta.chatType
+        : activeTarget.chatType;
+    const targetGender =
+      overrideMeta?.gender === 'female' || overrideMeta?.gender === 'male'
+        ? overrideMeta.gender
+        : gender;
+
     if (onEnsureTargetJoined) {
-      await onEnsureTargetJoined(activeTarget.id);
+      await onEnsureTargetJoined(targetConvId);
     }
     return onClaimCrownAfterPayment({
-      conversationId: activeTarget.id,
-      conversationTitle: activeTarget.title,
-      chatType: activeTarget.chatType,
-      gender,
-      provider,
-      paymentRef,
+      conversationId: targetConvId,
+      conversationTitle: targetTitle,
+      chatType: targetChatType,
+      gender: targetGender,
+      provider: receipt.provider,
+      paymentRef: receipt.referenceId,
+      transactionId: receipt.transactionId,
+      gateway: receipt.gateway,
     });
   };
 
@@ -178,67 +256,53 @@ export function PromPaymentModal({
     const roleLabel = gender === 'male' ? 'Prom King' : 'Prom Queen';
     setSubmitting(true);
     try {
-      const resp = await fetch('/api/payments/momo/initiate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          provider,
-          phone: cleanedPhone,
-          uid: currentUid,
-          displayName: userDisplayName,
-          purpose: `${roleLabel} (7 Days) - ${activeTarget.title.slice(0, 28)}`,
-        }),
+      const initResult = await initiateMomoPayment({
+        provider,
+        phone: cleanedPhone,
+        displayName: userDisplayName,
+        amountUgx: 5000,
+        targetType: 'prom_crown',
+        targetId: activeTarget.id,
+        purpose: `${roleLabel} (7 Days) - ${activeTarget.title.slice(0, 28)}`,
+        meta: {
+          conversationId: activeTarget.id,
+          conversationTitle: activeTarget.title,
+          chatType: activeTarget.chatType,
+          gender,
+        },
       });
-      const contentType = resp.headers.get('content-type') || '';
-      if (!contentType.includes('application/json')) {
-        setErrorMsg('Mobile Money checkout requires the Mirex payment backend server.');
-        return;
-      }
-      const json = (await resp.json()) as {
-        referenceId?: string;
-        status?: string;
-        message?: string;
-        redirectUrl?: string | null;
-        error?: string;
-      };
 
-      if (!resp.ok || !json.referenceId) {
-        setErrorMsg(json.error || 'Could not initiate Mobile Money payment.');
-        return;
-      }
+      setPollingRef(initResult.referenceId);
+      setCheckoutToken(initResult.checkoutToken);
+      setStatusMsg(initResult.message);
 
-      setPollingRef(json.referenceId);
-      setStatusMsg(
-        json.message ||
-          `Approve the 5,000 UGX ${provider.toUpperCase()} Mobile Money prompt on your phone.`
-      );
-
-      if (json.redirectUrl) {
-        window.location.assign(json.redirectUrl);
+      if (initResult.redirectUrl) {
+        window.location.assign(initResult.redirectUrl);
         return;
       }
 
       for (let attempt = 0; attempt < 24; attempt++) {
         await new Promise((r) => setTimeout(r, 3000));
-        const stResp = await fetch(
-          `/api/payments/momo/status/${encodeURIComponent(json.referenceId)}`
-        );
-        const stContentType = stResp.headers.get('content-type') || '';
-        if (!stContentType.includes('application/json')) continue;
-        const stJson = (await stResp.json()) as { status?: string; reason?: string };
+        const stRes = await checkMomoPaymentStatus({
+          referenceId: initResult.referenceId,
+          checkoutToken: initResult.checkoutToken,
+          orderTrackingId: initResult.gatewayTrackingId || undefined,
+        });
 
-        if (stJson.status === 'SUCCESSFUL') {
-          const won = await claimTargetCrown(json.referenceId);
+        if (stRes.status === 'SUCCESSFUL' && stRes.receipt) {
+          const won = await claimTargetCrown(stRes.receipt);
+          clearPendingMomoCheckout();
           setClaimedCrown(won);
           setStatusMsg(
-            `Payment verified! You are now ${roleLabel} of the Week for 7 days!`
+            `Payment verified (TX ${stRes.receipt.transactionId})! You are now ${roleLabel} of the Week for 7 days!`
           );
           setPollingRef(null);
           return;
         }
-        if (stJson.status === 'FAILED' || stJson.status === 'CANCELLED') {
+        if (stRes.status === 'FAILED' || stRes.status === 'CANCELLED') {
+          clearPendingMomoCheckout();
           setErrorMsg(
-            stJson.reason || 'Payment was cancelled or declined on Mobile Money.'
+            stRes.reason || stRes.error || 'Payment was cancelled or declined on Mobile Money.'
           );
           setPollingRef(null);
           return;
@@ -260,26 +324,29 @@ export function PromPaymentModal({
     setSubmitting(true);
     setErrorMsg(null);
     try {
-      const stResp = await fetch(
-        `/api/payments/momo/status/${encodeURIComponent(pollingRef)}`
-      );
-      const stContentType = stResp.headers.get('content-type') || '';
-      if (!stContentType.includes('application/json')) {
-        setErrorMsg('Mobile Money verification server unavailable on this host.');
+      const pending = loadPendingMomoCheckout();
+      const params = new URLSearchParams(window.location.search);
+      const stRes = await checkMomoPaymentStatus({
+        referenceId: pollingRef,
+        checkoutToken: checkoutToken || pending?.checkoutToken,
+        orderTrackingId: params.get('OrderTrackingId') || undefined,
+      });
+
+      if (stRes.error) {
+        setErrorMsg(stRes.error);
         return;
       }
-      const stJson = (await stResp.json()) as { status?: string; reason?: string; error?: string };
-      if (!stResp.ok) {
-        setErrorMsg(stJson.error || 'Failed to verify payment.');
-        return;
-      }
-      if (stJson.status === 'SUCCESSFUL') {
-        const won = await claimTargetCrown(pollingRef);
+      if (stRes.status === 'SUCCESSFUL' && stRes.receipt) {
+        const won = await claimTargetCrown(stRes.receipt);
+        clearPendingMomoCheckout();
         setClaimedCrown(won);
-        setStatusMsg('Payment confirmed! Crown awarded for 7 days!');
+        setStatusMsg(
+          `Payment confirmed (TX ${stRes.receipt.transactionId})! Crown awarded for 7 days!`
+        );
         setPollingRef(null);
-      } else if (stJson.status === 'FAILED' || stJson.status === 'CANCELLED') {
-        setErrorMsg(stJson.reason || 'Payment failed or was cancelled.');
+      } else if (stRes.status === 'FAILED' || stRes.status === 'CANCELLED') {
+        clearPendingMomoCheckout();
+        setErrorMsg(stRes.reason || 'Payment failed or was cancelled.');
         setPollingRef(null);
       } else {
         setStatusMsg('Payment still pending — approve the prompt on your phone and retry.');
@@ -535,7 +602,9 @@ export function PromPaymentModal({
 
               <p className="text-[11px] text-center text-[#667781] dark:text-[#8696A0] flex items-center justify-center gap-1">
                 <ShieldCheck className="w-3.5 h-3.5 text-[#00A884]" />
-                Real Mobile Money verification · Automatically expires after 7 days
+                {gatewayConfigured === false
+                  ? 'Merchant gateway keys needed · Crown awarded only after real payment'
+                  : 'Real Mobile Money verification · Automatically expires after 7 days'}
               </p>
             </>
           )}

@@ -53,6 +53,14 @@ import { Avatar } from './Avatar';
 import { VideoUploadModal } from './VideoUploadModal';
 import { ShareToMirexModal } from './ShareToMirexModal';
 import { useResolvedMediaUrl, warmVideoCache } from '../lib/videoMedia';
+import {
+  checkMomoPaymentStatus,
+  clearPendingMomoCheckout,
+  initiateMomoPayment,
+  type MoMoProvider,
+  type PaymentGatewayId,
+  type VerifiedMomoPaymentReceipt,
+} from '../lib/paymentApi';
 
 type FeedSlideItem =
   | { kind: 'video'; id: string; video: MirexTVVideo }
@@ -130,11 +138,17 @@ interface MirexTVViewProps {
     giftKind: MirexTVGiftKind;
     paymentMethod: 'wallet' | 'momo';
     paymentRef?: string;
+    transactionId?: string;
+    gateway?: PaymentGatewayId;
+    provider?: MoMoProvider;
   }) => Promise<boolean>;
   onBoostVideo: (params: {
     video: MirexTVVideo;
     paymentMethod: 'wallet' | 'momo';
     paymentRef?: string;
+    transactionId?: string;
+    gateway?: PaymentGatewayId;
+    provider?: MoMoProvider;
   }) => Promise<boolean>;
   onReportVideo: (video: MirexTVVideo, reason: string) => Promise<void>;
   onDeleteVideo: (video: MirexTVVideo) => Promise<void>;
@@ -763,7 +777,12 @@ export function MirexTVView({
     }, 310);
   };
 
-  const runMoMoPayment = async (amountUgx: 500 | 5000 | 10000, purpose: string): Promise<string | null> => {
+  const runMoMoPayment = async (
+    amountUgx: 500 | 5000 | 10000,
+    targetType: 'tv_gift' | 'tv_boost',
+    targetId: string,
+    purpose: string
+  ): Promise<VerifiedMomoPaymentReceipt | null> => {
     if (!isCloudMode) {
       setPayError('Please sign in first to pay via MTN MoMo or Airtel Money.');
       onRequireSignIn();
@@ -775,54 +794,36 @@ export function MirexTVView({
       return null;
     }
 
-    const resp = await fetch('/api/payments/momo/initiate', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        provider: momoProvider,
-        phone: cleanedPhone,
-        uid: currentUid,
-        displayName: userPublic.displayName,
-        amountUgx,
-        purpose: purpose.slice(0, 60),
-      }),
+    const initResult = await initiateMomoPayment({
+      provider: momoProvider,
+      phone: cleanedPhone,
+      displayName: userPublic.displayName,
+      amountUgx,
+      targetType,
+      targetId,
+      purpose: purpose.slice(0, 60),
     });
-    const ct = resp.headers.get('content-type') || '';
-    if (!ct.includes('application/json')) {
-      setPayError('Mobile Money checkout requires the Mirex payment backend server.');
-      return null;
-    }
-    const json = (await resp.json()) as {
-      referenceId?: string;
-      message?: string;
-      redirectUrl?: string | null;
-      error?: string;
-    };
-    if (!resp.ok || !json.referenceId) {
-      setPayError(json.error || 'Could not start Mobile Money payment.');
-      return null;
-    }
-    setPayMsg(
-      json.message ||
-        `Approve the ${amountUgx.toLocaleString()} UGX ${momoProvider.toUpperCase()} prompt on your phone.`
-    );
-    if (json.redirectUrl) {
-      window.location.assign(json.redirectUrl);
+
+    setPayMsg(initResult.message);
+    if (initResult.redirectUrl) {
+      window.location.assign(initResult.redirectUrl);
       return null;
     }
 
     for (let i = 0; i < 22; i++) {
       await new Promise((r) => setTimeout(r, 3000));
-      const st = await fetch(
-        `/api/payments/momo/status/${encodeURIComponent(json.referenceId)}`
-      );
-      if (!(st.headers.get('content-type') || '').includes('application/json')) continue;
-      const stJson = (await st.json()) as { status?: string; reason?: string };
-      if (stJson.status === 'SUCCESSFUL') {
-        return json.referenceId;
+      const stRes = await checkMomoPaymentStatus({
+        referenceId: initResult.referenceId,
+        checkoutToken: initResult.checkoutToken,
+        orderTrackingId: initResult.gatewayTrackingId || undefined,
+      });
+      if (stRes.status === 'SUCCESSFUL' && stRes.receipt) {
+        clearPendingMomoCheckout();
+        return stRes.receipt;
       }
-      if (stJson.status === 'FAILED' || stJson.status === 'CANCELLED') {
-        setPayError(stJson.reason || 'Payment declined or cancelled.');
+      if (stRes.status === 'FAILED' || stRes.status === 'CANCELLED') {
+        clearPendingMomoCheckout();
+        setPayError(stRes.reason || stRes.error || 'Payment declined or cancelled.');
         return null;
       }
     }
@@ -839,20 +840,24 @@ export function MirexTVView({
 
     setPayBusy(true);
     try {
-      let paymentRef = '';
+      let receipt: VerifiedMomoPaymentReceipt | null = null;
       if (payMethod === 'momo') {
-        const ref = await runMoMoPayment(
+        receipt = await runMoMoPayment(
           tier.amountUgx,
+          'tv_gift',
+          giftModalVideo.id,
           `Mirex Vibes ${tier.label} Gift for ${giftModalVideo.creatorName}`
         );
-        if (!ref) return;
-        paymentRef = ref;
+        if (!receipt) return;
       }
       const ok = await onSendGift({
         video: giftModalVideo,
         giftKind: selectedGiftKind,
         paymentMethod: payMethod,
-        paymentRef,
+        paymentRef: receipt?.referenceId,
+        transactionId: receipt?.transactionId,
+        gateway: receipt?.gateway,
+        provider: receipt?.provider,
       });
       if (ok) {
         setGiftBurst({
@@ -876,19 +881,23 @@ export function MirexTVView({
     setPayMsg(null);
     setPayBusy(true);
     try {
-      let paymentRef = '';
+      let receipt: VerifiedMomoPaymentReceipt | null = null;
       if (payMethod === 'momo') {
-        const ref = await runMoMoPayment(
+        receipt = await runMoMoPayment(
           10000,
+          'tv_boost',
+          boostModalVideo.id,
           `Mirex Vibes 24h Boost (${boostModalVideo.creatorName})`
         );
-        if (!ref) return;
-        paymentRef = ref;
+        if (!receipt) return;
       }
       const ok = await onBoostVideo({
         video: boostModalVideo,
         paymentMethod: payMethod,
-        paymentRef,
+        paymentRef: receipt?.referenceId,
+        transactionId: receipt?.transactionId,
+        gateway: receipt?.gateway,
+        provider: receipt?.provider,
       });
       if (ok) {
         setBoostModalVideo(null);

@@ -13,9 +13,11 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { safeId } from '../lib/mediaUtils';
+import type { MoMoProvider, PaymentGatewayId } from '../lib/paymentApi';
 import type {
   DailyQuizQuestion,
   GroupFanAward,
@@ -876,26 +878,47 @@ export function useRewardsAndWorld(params: {
 
   // 8. Activate Mirex Gold ONLY after Verified Gateway Payment
   const activateGoldAfterPayment = useCallback(
-    async (paymentRef: string) => {
-      if (!firebaseUser || !rewardProfile || paymentRef.trim().length < 6) return;
+    async (
+      paymentRef: string,
+      meta?: { transactionId?: string; gateway?: PaymentGatewayId; provider?: MoMoProvider }
+    ) => {
+      const cleanRef = paymentRef.trim().slice(0, 128);
+      if (!firebaseUser || !rewardProfile || cleanRef.length < 6) return;
       const expiresAt = Date.now() + 30 * 86400 * 1000;
       try {
-        await updateDoc(doc(db, 'rewards_profiles', firebaseUser.uid), {
+        const batch = writeBatch(db);
+        const paymentTxRef = doc(db, 'payment_transactions', cleanRef);
+        batch.set(paymentTxRef, {
+          id: cleanRef,
+          uid: firebaseUser.uid,
+          referenceId: cleanRef,
+          transactionId: (meta?.transactionId || cleanRef).slice(0, 128),
+          gateway: meta?.gateway || 'flutterwave',
+          provider: meta?.provider || 'mtn',
+          amountUgx: 5000,
+          currency: 'UGX',
+          targetType: 'mirex_gold',
+          targetId: firebaseUser.uid,
+          status: 'verified',
+          createdAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'rewards_profiles', firebaseUser.uid), {
           isGold: true,
           goldExpiresAt: expiresAt,
-          goldPaymentRef: paymentRef.trim().slice(0, 128),
+          goldPaymentRef: cleanRef,
           updatedAt: serverTimestamp(),
         });
         const txId = safeId('tx');
-        await setDoc(doc(db, 'rewards_ledger', txId), {
+        batch.set(doc(db, 'rewards_ledger', txId), {
           id: txId,
           uid: firebaseUser.uid,
           type: 'gold_subscription',
           amountUgx: -5000,
-          description: `Mirex Gold Monthly Activated (Ref: ${paymentRef})`.slice(0, 200),
+          description: `Mirex Gold Monthly Activated (Ref: ${cleanRef})`.slice(0, 200),
           relatedUid: '',
           createdAt: serverTimestamp(),
         });
+        await batch.commit();
         notify('Welcome to Mirex Gold! Ad-free mode, Gold Badge & Gold Theme unlocked.');
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `rewards_profiles/${firebaseUser.uid}`);

@@ -13,6 +13,7 @@ import {
 import { PINNED_OFFICIAL_TEAM_IDS, TEAM_CHAT_GROUPS } from '../data/footballData';
 import { db, toMillis } from '../lib/firebase';
 import { safeId } from '../lib/mediaUtils';
+import type { PaymentGatewayId } from '../lib/paymentApi';
 import type {
   DiscoverableGroup,
   PromCrown,
@@ -556,7 +557,13 @@ export function useGroupsAndProm({
       gender: 'male' | 'female';
       provider: 'mtn' | 'airtel';
       paymentRef: string;
+      transactionId?: string;
+      gateway?: PaymentGatewayId;
     }): Promise<PromCrown> => {
+      if (!params.paymentRef || params.paymentRef.trim().length < 6) {
+        throw new Error('Verified Mobile Money payment reference is required before claiming the crown.');
+      }
+      const cleanRef = params.paymentRef.trim().slice(0, 128);
       const role: 'king' | 'queen' = params.gender === 'female' ? 'queen' : 'king';
       const slotId =
         params.chatType === 'direct'
@@ -578,40 +585,28 @@ export function useGroupsAndProm({
         winnerPhotoUrl: userPublic.photoUrl.slice(0, 300000),
         amountUgx: 5000,
         provider: params.provider,
-        paymentRef: params.paymentRef,
+        paymentRef: cleanRef,
         paidAt: paidAtMs,
         expiresAt: expiresAtMs,
       };
 
       if (!isCloudMode) {
-        const currentActive = crowns.find(
-          (c) => c.id === slotId && c.expiresAt > Date.now()
-        );
-        if (currentActive) {
-          throw new Error(
-            `${currentActive.winnerName} already wears the crown in this chat until ${new Date(currentActive.expiresAt).toLocaleDateString()}.`
-          );
-        }
-        const nextCrowns = [...crowns.filter((c) => c.id !== slotId), entry];
-        setCrowns(nextCrowns);
-        saveLocal(LOCAL_CROWNS_KEY, nextCrowns);
-
-        const histEntry: PromHistoryEntry = {
-          ...entry,
-          id: safeId('prom_hist'),
-        };
-        const nextHist = [histEntry, ...myPromHistory];
-        setMyPromHistory(nextHist);
-        saveLocal(LOCAL_HISTORY_KEY, nextHist);
-        return entry;
+        throw new Error('Please sign in to verify Mobile Money payment and claim your crown.');
       }
 
       const crownRef = doc(db, 'prom_crowns', slotId);
       const historyId = safeId('prom_hist');
       const historyRef = doc(db, 'prom_history', historyId);
+      const paymentTxRef = doc(db, 'payment_transactions', cleanRef);
 
       await runTransaction(db, async (tx) => {
-        const existingSnap = await tx.get(crownRef);
+        const [existingSnap, existingTxSnap] = await Promise.all([
+          tx.get(crownRef),
+          tx.get(paymentTxRef),
+        ]);
+        if (existingTxSnap.exists()) {
+          throw new Error('This Mobile Money payment reference has already been used.');
+        }
         if (existingSnap.exists()) {
           const existingExp = toMillis(existingSnap.data().expiresAt);
           if (existingExp > Date.now()) {
@@ -623,6 +618,21 @@ export function useGroupsAndProm({
         }
 
         const expiresTimestamp = Timestamp.fromMillis(expiresAtMs);
+        tx.set(paymentTxRef, {
+          id: cleanRef,
+          uid: currentUid,
+          referenceId: cleanRef,
+          transactionId: (params.transactionId || cleanRef).slice(0, 128),
+          gateway: params.gateway || 'flutterwave',
+          provider: params.provider,
+          amountUgx: 5000,
+          currency: 'UGX',
+          targetType: 'prom_crown',
+          targetId: slotId,
+          status: 'verified',
+          createdAt: serverTimestamp(),
+        });
+
         tx.set(crownRef, {
           id: slotId,
           conversationId: entry.conversationId,
@@ -635,7 +645,7 @@ export function useGroupsAndProm({
           winnerPhotoUrl: entry.winnerPhotoUrl,
           amountUgx: 5000,
           provider: entry.provider,
-          paymentRef: entry.paymentRef,
+          paymentRef: cleanRef,
           paidAt: serverTimestamp(),
           expiresAt: expiresTimestamp,
         });
@@ -652,7 +662,7 @@ export function useGroupsAndProm({
           winnerPhotoUrl: entry.winnerPhotoUrl,
           amountUgx: 5000,
           provider: entry.provider,
-          paymentRef: entry.paymentRef,
+          paymentRef: cleanRef,
           paidAt: serverTimestamp(),
           expiresAt: expiresTimestamp,
         });

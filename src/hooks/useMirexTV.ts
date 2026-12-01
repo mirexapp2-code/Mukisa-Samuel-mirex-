@@ -14,10 +14,12 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from 'firebase/firestore';
 import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
 import { auth, db, handleFirestoreError, OperationType, storage, toMillis } from '../lib/firebase';
 import { compressImageFile, safeId } from '../lib/mediaUtils';
+import type { MoMoProvider, PaymentGatewayId } from '../lib/paymentApi';
 import {
   cacheVideoBlobForUrl,
   compressVideoToMaxBytes,
@@ -1046,6 +1048,9 @@ export function useMirexTV({
       giftKind: MirexTVGiftKind;
       paymentMethod: 'wallet' | 'momo';
       paymentRef?: string;
+      transactionId?: string;
+      gateway?: PaymentGatewayId;
+      provider?: MoMoProvider;
     }): Promise<boolean> => {
       const tier = TV_GIFT_CATALOG.find((g) => g.kind === params.giftKind);
       if (!tier) return false;
@@ -1073,7 +1078,7 @@ export function useMirexTV({
 
       const giftId = safeId('tvg');
       const ledgerEntryId = safeId('ownl');
-      const refStr = params.paymentRef || giftId;
+      const refStr = (params.paymentRef || giftId).trim().slice(0, 128);
 
       try {
         if (params.paymentMethod === 'wallet' && rewardProfile) {
@@ -1117,38 +1122,54 @@ export function useMirexTV({
           }
         }
 
-        // Log TV gift record, increment video gift total, and credit Owner 20% share
-        await Promise.all([
-          setDoc(doc(db, 'tv_gifts', giftId), {
-            id: giftId,
-            videoId: params.video.id,
-            senderUid: firebaseUser.uid,
-            senderName: (userPublic.displayName || 'Fan').slice(0, 80),
-            creatorUid: params.video.creatorId,
-            creatorName: params.video.creatorName.slice(0, 80),
-            giftKind: tier.kind,
+        const batch = writeBatch(db);
+        if (params.paymentMethod === 'momo') {
+          batch.set(doc(db, 'payment_transactions', refStr), {
+            id: refStr,
+            uid: firebaseUser.uid,
+            referenceId: refStr,
+            transactionId: (params.transactionId || refStr).slice(0, 128),
+            gateway: params.gateway || 'flutterwave',
+            provider: params.provider || 'mtn',
             amountUgx,
-            creatorShareUgx,
-            ownerShareUgx,
-            paymentMethod: params.paymentMethod,
-            paymentRef: refStr.slice(0, 128),
+            currency: 'UGX',
+            targetType: 'tv_gift',
+            targetId: params.video.id,
+            status: 'verified',
             createdAt: serverTimestamp(),
-          }),
-          updateDoc(doc(db, 'tv_videos', params.video.id), {
-            giftsUgxTotal: params.video.giftsUgxTotal + amountUgx,
-            updatedAt: serverTimestamp(),
-          }),
-          setDoc(doc(db, 'tv_owner_ledger', ledgerEntryId), {
-            id: ledgerEntryId,
-            source: 'gift_commission',
-            amountUgx: ownerShareUgx,
-            description: `20% commission on ${tier.label} gift (${amountUgx.toLocaleString()} UGX)`,
-            fromUid: firebaseUser.uid,
-            videoId: params.video.id,
-            paymentRef: refStr.slice(0, 128),
-            createdAt: serverTimestamp(),
-          }),
-        ]);
+          });
+        }
+
+        batch.set(doc(db, 'tv_gifts', giftId), {
+          id: giftId,
+          videoId: params.video.id,
+          senderUid: firebaseUser.uid,
+          senderName: (userPublic.displayName || 'Fan').slice(0, 80),
+          creatorUid: params.video.creatorId,
+          creatorName: params.video.creatorName.slice(0, 80),
+          giftKind: tier.kind,
+          amountUgx,
+          creatorShareUgx,
+          ownerShareUgx,
+          paymentMethod: params.paymentMethod,
+          paymentRef: refStr,
+          createdAt: serverTimestamp(),
+        });
+        batch.update(doc(db, 'tv_videos', params.video.id), {
+          giftsUgxTotal: params.video.giftsUgxTotal + amountUgx,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'tv_owner_ledger', ledgerEntryId), {
+          id: ledgerEntryId,
+          source: 'gift_commission',
+          amountUgx: ownerShareUgx,
+          description: `20% commission on ${tier.label} gift (${amountUgx.toLocaleString()} UGX)`,
+          fromUid: firebaseUser.uid,
+          videoId: params.video.id,
+          paymentRef: refStr,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
 
         notify(
           `Sent ${tier.emoji} ${tier.label}! Creator earned ${creatorShareUgx.toLocaleString()} UGX.`
@@ -1166,6 +1187,9 @@ export function useMirexTV({
       video: MirexTVVideo;
       paymentMethod: 'wallet' | 'momo';
       paymentRef?: string;
+      transactionId?: string;
+      gateway?: PaymentGatewayId;
+      provider?: MoMoProvider;
     }): Promise<boolean> => {
       if (!isCloudMode || !firebaseUser) {
         notify('Sign in to boost videos for 24 hours!');
@@ -1181,7 +1205,7 @@ export function useMirexTV({
         return false;
       }
 
-      const boostRef = params.paymentRef || safeId('bst');
+      const boostRef = (params.paymentRef || safeId('bst')).trim().slice(0, 128);
       const ledgerId = safeId('ownl');
       const nextBoostedUntil =
         Math.max(Date.now(), params.video.boostedUntil || 0) + TV_BOOST_DURATION_MS;
@@ -1204,23 +1228,40 @@ export function useMirexTV({
           });
         }
 
-        await Promise.all([
-          updateDoc(doc(db, 'tv_videos', params.video.id), {
-            boostedUntil: nextBoostedUntil,
-            boostPaymentRef: boostRef.slice(0, 128),
-            updatedAt: serverTimestamp(),
-          }),
-          setDoc(doc(db, 'tv_owner_ledger', ledgerId), {
-            id: ledgerId,
-            source: 'video_boost',
+        const batch = writeBatch(db);
+        if (params.paymentMethod === 'momo') {
+          batch.set(doc(db, 'payment_transactions', boostRef), {
+            id: boostRef,
+            uid: firebaseUser.uid,
+            referenceId: boostRef,
+            transactionId: (params.transactionId || boostRef).slice(0, 128),
+            gateway: params.gateway || 'flutterwave',
+            provider: params.provider || 'mtn',
             amountUgx: TV_BOOST_PRICE_UGX,
-            description: `24h Paid Video Boost from ${userPublic.displayName}`,
-            fromUid: firebaseUser.uid,
-            videoId: params.video.id,
-            paymentRef: boostRef.slice(0, 128),
+            currency: 'UGX',
+            targetType: 'tv_boost',
+            targetId: params.video.id,
+            status: 'verified',
             createdAt: serverTimestamp(),
-          }),
-        ]);
+          });
+        }
+
+        batch.update(doc(db, 'tv_videos', params.video.id), {
+          boostedUntil: nextBoostedUntil,
+          boostPaymentRef: boostRef,
+          updatedAt: serverTimestamp(),
+        });
+        batch.set(doc(db, 'tv_owner_ledger', ledgerId), {
+          id: ledgerId,
+          source: 'video_boost',
+          amountUgx: TV_BOOST_PRICE_UGX,
+          description: `24h Paid Video Boost from ${userPublic.displayName}`,
+          fromUid: firebaseUser.uid,
+          videoId: params.video.id,
+          paymentRef: boostRef,
+          createdAt: serverTimestamp(),
+        });
+        await batch.commit();
 
         notify('Video boosted to the top of Mirex Vibes for 24 hours!');
         return true;

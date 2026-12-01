@@ -634,6 +634,26 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "source", "amountUgx", "description", "fromUid", "videoId", "paymentRef", "createdAt"]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Verified Mobile Money payment transaction stored in Firestore after gateway confirmation.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "gateway": { "type": "string", "enum": ["pesapal", "flutterwave", "mtn_momo", "airtel_money"] },
+        "provider": { "type": "string", "enum": ["mtn", "airtel"] },
+        "amountUgx": { "type": "number" },
+        "currency": { "type": "string", "enum": ["UGX"] },
+        "targetType": { "type": "string", "enum": ["prom_crown", "mirex_gold", "tv_gift", "tv_boost"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "status": { "type": "string", "enum": ["verified"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "uid", "referenceId", "transactionId", "gateway", "provider", "amountUgx", "currency", "targetType", "targetId", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -780,6 +800,10 @@
     "/tv_owner_ledger/{entryId}": {
       "schema": { "$ref": "#/entities/MirexOwnerLedgerEntry" },
       "description": "Owner revenue ledger for Mukisa Samuel."
+    },
+    "/payment_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Verified MTN MoMo / Airtel Money / Pesapal / Flutterwave transaction records."
     }
   }
 }
