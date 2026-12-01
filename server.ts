@@ -417,6 +417,175 @@ async function startServer() {
     }
   );
 
+  app.get('/api/tv/cdn-status', (_req: Request, res: Response) => {
+    const hasBunny = Boolean(
+      process.env.BUNNY_STREAM_LIBRARY_ID?.trim() &&
+        process.env.BUNNY_STREAM_API_KEY?.trim() &&
+        process.env.BUNNY_CDN_HOSTNAME?.trim()
+    );
+    const hasCloudinary = Boolean(
+      process.env.CLOUDINARY_CLOUD_NAME?.trim() &&
+        ((process.env.CLOUDINARY_API_KEY?.trim() && process.env.CLOUDINARY_API_SECRET?.trim()) ||
+          process.env.CLOUDINARY_UPLOAD_PRESET?.trim())
+    );
+    res.json({
+      provider: hasBunny ? 'bunny' : hasCloudinary ? 'cloudinary' : 'mirex_stream',
+      configured: hasBunny || hasCloudinary,
+      adaptiveStreaming: true,
+    });
+  });
+
+  app.post(
+    '/api/tv/upload-cdn',
+    express.raw({
+      type: ['video/*', 'application/octet-stream'],
+      limit: '12mb',
+    }),
+    async (req: Request, res: Response) => {
+      const mime = String(req.headers['content-type'] || 'video/mp4')
+        .split(';')[0]
+        .trim()
+        .toLowerCase();
+      const ext = TV_MIME_TO_EXT[mime] || (mime.startsWith('video/') ? 'mp4' : '');
+      if (!ext || !mime.startsWith('video/')) {
+        res.status(415).json({ error: 'Only video files are supported for CDN upload.' });
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({ error: 'Empty video body.' });
+        return;
+      }
+      if (req.body.length > 11 * 1024 * 1024) {
+        res.status(413).json({ error: 'Compressed video must be under 10 MB.' });
+        return;
+      }
+
+      const bunnyLibId = process.env.BUNNY_STREAM_LIBRARY_ID?.trim();
+      const bunnyApiKey = process.env.BUNNY_STREAM_API_KEY?.trim();
+      const bunnyCdnHost = process.env.BUNNY_CDN_HOSTNAME?.trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+
+      if (bunnyLibId && bunnyApiKey && bunnyCdnHost) {
+        try {
+          const createResp = await fetch(
+            `https://video.bunnycdn.com/library/${encodeURIComponent(bunnyLibId)}/videos`,
+            {
+              method: 'POST',
+              headers: {
+                AccessKey: bunnyApiKey,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                title: `mirex_vibe_${Date.now()}`,
+              }),
+            }
+          );
+          if (!createResp.ok) {
+            throw new Error(`Bunny create failed (${createResp.status})`);
+          }
+          const created = (await createResp.json()) as { guid?: string };
+          const guid = String(created.guid || '').trim();
+          if (!guid) {
+            throw new Error('Bunny video GUID missing');
+          }
+
+          const uploadResp = await fetch(
+            `https://video.bunnycdn.com/library/${encodeURIComponent(bunnyLibId)}/videos/${encodeURIComponent(guid)}`,
+            {
+              method: 'PUT',
+              headers: {
+                AccessKey: bunnyApiKey,
+                'Content-Type': 'application/octet-stream',
+              },
+              body: new Uint8Array(req.body),
+            }
+          );
+          if (!uploadResp.ok) {
+            throw new Error(`Bunny upload failed (${uploadResp.status})`);
+          }
+
+          res.json({
+            provider: 'bunny',
+            url: `https://${bunnyCdnHost}/${guid}/play_360p.mp4`,
+            hlsUrl: `https://${bunnyCdnHost}/${guid}/playlist.m3u8`,
+            hdUrl: `https://${bunnyCdnHost}/${guid}/play_720p.mp4`,
+            lowUrl: `https://${bunnyCdnHost}/${guid}/play_240p.mp4`,
+            thumbnailUrl: `https://${bunnyCdnHost}/${guid}/thumbnail.jpg`,
+            sizeBytes: req.body.length,
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            error: err instanceof Error ? err.message : 'Bunny CDN upload failed.',
+          });
+          return;
+        }
+      }
+
+      const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
+      const cloudPreset = process.env.CLOUDINARY_UPLOAD_PRESET?.trim();
+      const cloudApiKey = process.env.CLOUDINARY_API_KEY?.trim();
+      const cloudApiSecret = process.env.CLOUDINARY_API_SECRET?.trim();
+
+      if (cloudName && ((cloudApiKey && cloudApiSecret) || cloudPreset)) {
+        try {
+          const form = new FormData();
+          const videoBlob = new Blob([new Uint8Array(req.body)], { type: mime });
+          form.append('file', videoBlob, `mirex_vibe_${Date.now()}.${ext}`);
+          form.append('folder', 'mirex_vibes');
+
+          if (cloudApiKey && cloudApiSecret) {
+            const timestamp = Math.floor(Date.now() / 1000);
+            const sigPayload = `folder=mirex_vibes&timestamp=${timestamp}${cloudApiSecret}`;
+            const signature = crypto.createHash('sha1').update(sigPayload).digest('hex');
+            form.append('api_key', cloudApiKey);
+            form.append('timestamp', String(timestamp));
+            form.append('signature', signature);
+          } else if (cloudPreset) {
+            form.append('upload_preset', cloudPreset);
+          }
+
+          const cloudResp = await fetch(
+            `https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/video/upload`,
+            {
+              method: 'POST',
+              body: form,
+            }
+          );
+          const cloudJson = (await cloudResp.json()) as {
+            secure_url?: string;
+            public_id?: string;
+            error?: { message?: string };
+          };
+          if (!cloudResp.ok || !cloudJson.secure_url) {
+            throw new Error(cloudJson.error?.message || `Cloudinary upload failed (${cloudResp.status})`);
+          }
+
+          const secureUrl = cloudJson.secure_url;
+          const thumbUrl = secureUrl
+            .replace('/video/upload/', '/video/upload/so_0.5,w_480,f_jpg,q_auto/')
+            .replace(/\.[a-z0-9]+$/i, '.jpg');
+
+          res.json({
+            provider: 'cloudinary',
+            url: secureUrl,
+            thumbnailUrl: thumbUrl,
+            sizeBytes: req.body.length,
+          });
+          return;
+        } catch (err) {
+          res.status(502).json({
+            error: err instanceof Error ? err.message : 'Cloudinary CDN upload failed.',
+          });
+          return;
+        }
+      }
+
+      res.status(501).json({
+        error: 'Cloudinary/Bunny CDN env vars not configured on server; falling back to stream server.',
+      });
+    }
+  );
+
   app.post(
     '/api/tv/upload-video',
     express.raw({
@@ -488,13 +657,22 @@ async function startServer() {
       const contentType = TV_EXT_TO_MIME[ext] || 'application/octet-stream';
       const totalSize = stat.size;
       const rangeHeader = req.headers.range;
+      const qualityHint = String(req.query.q || '').toLowerCase();
+      const maxRangeWindow =
+        qualityHint === '240p'
+          ? 256 * 1024
+          : qualityHint === '360p'
+            ? 384 * 1024
+            : qualityHint === '720p'
+              ? 1024 * 1024
+              : 512 * 1024;
 
       if (rangeHeader && /^bytes=\d*-\d*$/.test(rangeHeader)) {
         const [startStr, endStr] = rangeHeader.replace(/^bytes=/, '').split('-');
         const start = startStr ? Math.min(Number(startStr), totalSize - 1) : 0;
         const end = endStr
           ? Math.min(Number(endStr), totalSize - 1)
-          : Math.min(start + 2 * 1024 * 1024 - 1, totalSize - 1);
+          : Math.min(start + maxRangeWindow - 1, totalSize - 1);
         if (Number.isNaN(start) || Number.isNaN(end) || start > end || start < 0) {
           res.status(416).setHeader('Content-Range', `bytes */${totalSize}`).end();
           return;
@@ -505,7 +683,7 @@ async function startServer() {
           'Accept-Ranges': 'bytes',
           'Content-Length': chunkSize,
           'Content-Type': contentType,
-          'Cache-Control': 'public, max-age=86400',
+          'Cache-Control': 'public, max-age=31536000',
         });
         fs.createReadStream(targetPath, { start, end }).pipe(res);
         return;
@@ -515,7 +693,7 @@ async function startServer() {
         'Accept-Ranges': 'bytes',
         'Content-Length': totalSize,
         'Content-Type': contentType,
-        'Cache-Control': 'public, max-age=86400',
+        'Cache-Control': 'public, max-age=31536000',
       });
       fs.createReadStream(targetPath).pipe(res);
     } catch {

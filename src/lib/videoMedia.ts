@@ -1,8 +1,21 @@
 import { useEffect, useState } from 'react';
 
-export const MAX_TV_VIDEO_MB = 100;
+export const MAX_TV_VIDEO_MB = 10;
 export const MAX_TV_VIDEO_BYTES = MAX_TV_VIDEO_MB * 1024 * 1024;
+export const MAX_TV_VIDEO_DIMENSION = 720;
 export const MAX_TV_DURATION_SEC = 180; // 3 minutes
+
+export type VideoQualityMode = 'auto' | '240p' | '360p' | '720p';
+export type ResolvedQualityTier = '240p' | '360p' | '720p';
+
+interface NetworkInformationLike {
+  effectiveType?: string;
+  type?: string;
+  downlink?: number;
+  saveData?: boolean;
+  addEventListener?: (type: 'change', listener: () => void) => void;
+  removeEventListener?: (type: 'change', listener: () => void) => void;
+}
 
 const IDB_NAME = 'mirex_tv_media_db';
 const IDB_VERSION = 1;
@@ -12,6 +25,118 @@ const CACHE_KEY_PREFIX = 'url_cache_';
 
 const memoryUrlCache = new Map<string, string>();
 const warmingUrls = new Set<string>();
+
+export function detectNetworkInfo(): {
+  isWifi: boolean;
+  isVerySlow: boolean;
+  effectiveType: string;
+  downlink: number;
+  saveData: boolean;
+} {
+  if (typeof navigator === 'undefined') {
+    return { isWifi: false, isVerySlow: false, effectiveType: '3g', downlink: 1.5, saveData: false };
+  }
+  const conn = (navigator as unknown as { connection?: NetworkInformationLike }).connection;
+  const effectiveType = String(conn?.effectiveType || '').toLowerCase();
+  const connType = String(conn?.type || '').toLowerCase();
+  const downlink = typeof conn?.downlink === 'number' ? conn.downlink : 0;
+  const saveData = Boolean(conn?.saveData);
+
+  const isVerySlow =
+    saveData ||
+    effectiveType === 'slow-2g' ||
+    effectiveType === '2g' ||
+    (downlink > 0 && downlink < 0.85);
+
+  // HD (720p) ONLY on confirmed WiFi/Ethernet (or explicit desktop fast connection >= 8 Mbps without cellular)
+  const isWifi =
+    !saveData &&
+    (connType === 'wifi' ||
+      connType === 'ethernet' ||
+      (connType !== 'cellular' && effectiveType === '4g' && downlink >= 8));
+
+  return {
+    isWifi,
+    isVerySlow,
+    effectiveType: effectiveType || (isWifi ? 'wifi' : '3g'),
+    downlink,
+    saveData,
+  };
+}
+
+export function useNetworkConnectionState() {
+  const [net, setNet] = useState(() => detectNetworkInfo());
+
+  useEffect(() => {
+    const update = () => setNet(detectNetworkInfo());
+    update();
+    const conn = (navigator as unknown as { connection?: NetworkInformationLike }).connection;
+    conn?.addEventListener?.('change', update);
+    window.addEventListener('online', update);
+    window.addEventListener('offline', update);
+    return () => {
+      conn?.removeEventListener?.('change', update);
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+    };
+  }, []);
+
+  return net;
+}
+
+export function resolveAdaptiveQuality(
+  mode: VideoQualityMode,
+  stallCount: number,
+  net: ReturnType<typeof detectNetworkInfo>,
+  initialLowStart = false
+): ResolvedQualityTier {
+  if (mode !== 'auto') return mode;
+  // Always start low-quality first on initial load or mobile data; step down immediately on any buffering stall
+  if (stallCount >= 2 || net.isVerySlow) return '240p';
+  if (stallCount === 1 || initialLowStart) return net.isWifi ? '360p' : '240p';
+  return net.isWifi ? '720p' : '360p';
+}
+
+export function getAdaptiveVideoSrc(
+  rawUrl: string,
+  targetQuality: ResolvedQualityTier
+): string {
+  if (!rawUrl || rawUrl.startsWith(IDB_PREFIX) || rawUrl.startsWith('blob:') || rawUrl.startsWith('data:')) {
+    return rawUrl;
+  }
+
+  // 1) Cloudinary adaptive transformations (low-data 240p/360p vs WiFi 720p)
+  if (/res\.cloudinary\.com\/.+\/video\/upload\//i.test(rawUrl)) {
+    const transform =
+      targetQuality === '240p'
+        ? 'f_auto,vc_auto,q_auto:low,w_320,br_280k'
+        : targetQuality === '360p'
+          ? 'f_auto,vc_auto,q_auto:eco,w_480,br_600k'
+          : 'f_auto,vc_auto,q_auto:good,w_720';
+    return rawUrl.replace(/\/video\/upload\/(?:[^/]+\/)?/, `/video/upload/${transform}/`);
+  }
+
+  // 2) Bunny Stream CDN multi-resolution MP4 / HLS adaptive endpoints
+  if (/\.b-cdn\.net\//i.test(rawUrl)) {
+    const targetFile =
+      targetQuality === '240p'
+        ? 'play_240p.mp4'
+        : targetQuality === '360p'
+          ? 'play_360p.mp4'
+          : 'play_720p.mp4';
+    if (/\/(playlist\.m3u8|play_\d+p\.mp4)$/i.test(rawUrl)) {
+      return rawUrl.replace(/\/(playlist\.m3u8|play_\d+p\.mp4)$/i, `/${targetFile}`);
+    }
+  }
+
+  // 3) Mirex Stream Server adaptive chunk size hint
+  if (rawUrl.startsWith('/uploads/tv_videos/')) {
+    const sep = rawUrl.includes('?') ? '&' : '?';
+    return `${rawUrl}${sep}q=${targetQuality}`;
+  }
+
+  return rawUrl;
+}
 
 function openMediaDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -75,7 +200,6 @@ export async function saveLocalVideoBlob(id: string, blob: Blob): Promise<string
     });
     db.close();
   } catch {
-    // Even if IndexedDB quota/privacy blocks persistence, the cached ObjectURL works for this session.
     return objectUrl;
   }
 
@@ -113,7 +237,7 @@ export async function resolvePlayableMediaUrl(url: string): Promise<string> {
 }
 
 export function warmVideoCache(url: string): void {
-  if (!url || url.startsWith(IDB_PREFIX)) return;
+  if (!url || url.startsWith(IDB_PREFIX) || url.startsWith('blob:') || url.startsWith('data:')) return;
   if (memoryUrlCache.has(url) || warmingUrls.has(url)) return;
   if (!url.startsWith('http') && !url.startsWith('/uploads/')) return;
 
@@ -197,9 +321,48 @@ export function useResolvedMediaUrl(url: string): string {
   return useResolvedMediaState(url).src;
 }
 
+async function getVideoMetadata(blob: Blob): Promise<{
+  width: number;
+  height: number;
+  durationSec: number;
+}> {
+  if (typeof document === 'undefined') {
+    return { width: 720, height: 1280, durationSec: 30 };
+  }
+  const tmpUrl = URL.createObjectURL(blob);
+  const tmpVid = document.createElement('video');
+  tmpVid.preload = 'metadata';
+  tmpVid.muted = true;
+  tmpVid.playsInline = true;
+  tmpVid.src = tmpUrl;
+  try {
+    return await new Promise((resolve) => {
+      const t = window.setTimeout(
+        () => resolve({ width: 720, height: 1280, durationSec: 30 }),
+        4500
+      );
+      tmpVid.onloadedmetadata = () => {
+        window.clearTimeout(t);
+        resolve({
+          width: tmpVid.videoWidth || 720,
+          height: tmpVid.videoHeight || 1280,
+          durationSec:
+            Number.isFinite(tmpVid.duration) && tmpVid.duration > 0 ? tmpVid.duration : 30,
+        });
+      };
+      tmpVid.onerror = () => {
+        window.clearTimeout(t);
+        resolve({ width: 720, height: 1280, durationSec: 30 });
+      };
+    });
+  } finally {
+    URL.revokeObjectURL(tmpUrl);
+  }
+}
+
 async function transcodeVideoPass(params: {
   blob: Blob;
-  maxDimension: number;
+  maxShortAxis: number;
   fps: number;
   videoBitsPerSecond: number;
   audioBitsPerSecond: number;
@@ -208,7 +371,7 @@ async function transcodeVideoPass(params: {
 }): Promise<Blob> {
   const {
     blob,
-    maxDimension,
+    maxShortAxis,
     fps,
     videoBitsPerSecond,
     audioBitsPerSecond,
@@ -250,7 +413,10 @@ async function transcodeVideoPass(params: {
 
     const srcW = video.videoWidth || 720;
     const srcH = video.videoHeight || 1280;
-    const scale = Math.min(1, maxDimension / Math.max(srcW, srcH));
+    const shortSide = Math.min(srcW, srcH);
+    const longSide = Math.max(srcW, srcH);
+    const maxLongAxis = Math.round((maxShortAxis * 16) / 9);
+    const scale = Math.min(1, maxShortAxis / Math.max(1, shortSide), maxLongAxis / Math.max(1, longSide));
     const width = Math.max(2, Math.round((srcW * scale) / 2) * 2);
     const height = Math.max(2, Math.round((srcH * scale) / 2) * 2);
 
@@ -265,7 +431,6 @@ async function transcodeVideoPass(params: {
     const canvasStream = canvas.captureStream(fps);
     const combinedTracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
 
-    // Route video audio silently through AudioContext into the recording stream
     try {
       const AudioCtx =
         window.AudioContext ||
@@ -371,7 +536,7 @@ async function transcodeVideoPass(params: {
         stopRecording();
       };
 
-      recorder.start(500);
+      recorder.start(400);
       video.currentTime = 0;
       void video.play().catch(() => {
         video.muted = true;
@@ -389,7 +554,9 @@ async function transcodeVideoPass(params: {
       }
     });
 
-    return resultBlob.size > 0 && resultBlob.size < blob.size ? resultBlob : blob;
+    return resultBlob.size > 0 && (resultBlob.size < blob.size || maxShortAxis <= MAX_TV_VIDEO_DIMENSION)
+      ? resultBlob
+      : blob;
   } catch {
     return blob;
   } finally {
@@ -408,45 +575,26 @@ export async function compressVideoToMaxBytes(
   maxDurationSec = MAX_TV_DURATION_SEC,
   onProgress?: (pct: number) => void
 ): Promise<Blob> {
-  if (blob.size <= maxBytes) {
+  const meta = await getVideoMetadata(blob);
+  const shortSide = Math.min(meta.width, meta.height);
+  const needsResolutionCap = shortSide > MAX_TV_VIDEO_DIMENSION;
+  const needsSizeCap = blob.size > maxBytes;
+
+  if (!needsSizeCap && !needsResolutionCap) {
     onProgress?.(100);
     return blob;
   }
 
-  // Estimate duration quickly to compute target bitrate safely under maxBytes
-  let durationSec = 90;
-  try {
-    const tmpUrl = URL.createObjectURL(blob);
-    const tmpVid = document.createElement('video');
-    tmpVid.preload = 'metadata';
-    tmpVid.src = tmpUrl;
-    await new Promise<void>((resolve) => {
-      const t = window.setTimeout(() => resolve(), 4000);
-      tmpVid.onloadedmetadata = () => {
-        window.clearTimeout(t);
-        if (Number.isFinite(tmpVid.duration) && tmpVid.duration > 0) {
-          durationSec = Math.min(tmpVid.duration, maxDurationSec);
-        }
-        resolve();
-      };
-      tmpVid.onerror = () => {
-        window.clearTimeout(t);
-        resolve();
-      };
-    });
-    URL.revokeObjectURL(tmpUrl);
-  } catch {
-    // fallback duration estimate
-  }
+  const durationSec = Math.min(Math.max(3, meta.durationSec), maxDurationSec);
+  const targetBytes = Math.floor(maxBytes * 0.82); // Leave margin safely <= 10 MB
+  const totalBitsPerSec = Math.floor((targetBytes * 8) / durationSec);
+  const audioBps = totalBitsPerSec > 400_000 ? 64_000 : 48_000;
+  const videoBps = Math.max(240_000, Math.min(1_500_000, totalBitsPerSec - audioBps));
 
-  const targetBytes = Math.floor(maxBytes * 0.85);
-  const totalBitsPerSec = Math.floor((targetBytes * 8) / Math.max(5, durationSec));
-  const audioBps = totalBitsPerSec > 450_000 ? 96_000 : 64_000;
-  const videoBps = Math.max(220_000, Math.min(2_800_000, totalBitsPerSec - audioBps));
-
+  // Pass 1: Max 720p, <= 10 MB
   const firstPass = await transcodeVideoPass({
     blob,
-    maxDimension: 720,
+    maxShortAxis: MAX_TV_VIDEO_DIMENSION,
     fps: 24,
     videoBitsPerSecond: videoBps,
     audioBitsPerSecond: audioBps,
@@ -459,19 +607,36 @@ export async function compressVideoToMaxBytes(
     return firstPass;
   }
 
-  // Second compact pass if still over maxBytes
+  // Pass 2: 480p fast cellular pass
   const secondPass = await transcodeVideoPass({
     blob: firstPass.size < blob.size ? firstPass : blob,
-    maxDimension: 480,
-    fps: 18,
-    videoBitsPerSecond: Math.max(180_000, Math.floor(videoBps * 0.55)),
+    maxShortAxis: 480,
+    fps: 20,
+    videoBitsPerSecond: Math.max(200_000, Math.floor(videoBps * 0.55)),
     audioBitsPerSecond: 48_000,
     maxDurationSec,
     onProgress,
   });
 
+  if (secondPass.size <= maxBytes) {
+    onProgress?.(100);
+    return secondPass;
+  }
+
+  // Pass 3: 360p ultra-compact pass to guarantee <= 10 MB
+  const thirdPass = await transcodeVideoPass({
+    blob: secondPass.size < firstPass.size ? secondPass : firstPass,
+    maxShortAxis: 360,
+    fps: 16,
+    videoBitsPerSecond: 180_000,
+    audioBitsPerSecond: 32_000,
+    maxDurationSec,
+    onProgress,
+  });
+
   onProgress?.(100);
-  return secondPass.size < firstPass.size ? secondPass : firstPass;
+  const candidates = [firstPass, secondPass, thirdPass].sort((a, b) => a.size - b.size);
+  return candidates[0];
 }
 
 export function formatFileSizeMB(bytes: number): string {

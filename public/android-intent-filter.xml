@@ -1,4 +1,5 @@
 <!-- Android Share Sheet Intent Filter for Mirex TWA / APK Wrapper (AndroidManifest.xml) -->
+<!-- Screenshots & Screen Recording Allowed: Do NOT set WindowManager.LayoutParams.FLAG_SECURE -->
 <activity
     android:name="com.mirex.app.MainActivity"
     android:exported="true"

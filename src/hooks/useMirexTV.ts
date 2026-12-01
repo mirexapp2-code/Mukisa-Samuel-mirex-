@@ -16,8 +16,7 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref as storageRef, uploadBytesResumable } from 'firebase/storage';
-import { auth, db, handleFirestoreError, OperationType, storage, toMillis } from '../lib/firebase';
+import { auth, db, handleFirestoreError, OperationType, toMillis } from '../lib/firebase';
 import { compressImageFile, safeId } from '../lib/mediaUtils';
 import type { MoMoProvider, PaymentGatewayId } from '../lib/paymentApi';
 import {
@@ -122,61 +121,6 @@ function guessMediaExt(mime: string): string {
   return 'mp4';
 }
 
-async function uploadToFirebaseStorage(
-  blob: Blob,
-  mime: string,
-  uid: string,
-  onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void
-): Promise<string | null> {
-  try {
-    const ext = guessMediaExt(mime);
-    const objectRef = storageRef(storage, `tv_videos/${uid}/${safeId('vid')}.${ext}`);
-    const uploadTask = uploadBytesResumable(objectRef, blob, {
-      contentType: mime || 'video/mp4',
-      cacheControl: 'public,max-age=31536000',
-    });
-
-    const downloadUrl = await new Promise<string>((resolve, reject) => {
-      let lastProgressAt = Date.now();
-      const stallWatch = window.setInterval(() => {
-        if (Date.now() - lastProgressAt > 15000) {
-          window.clearInterval(stallWatch);
-          try {
-            uploadTask.cancel();
-          } catch {
-            // ignore
-          }
-          reject(new Error('Firebase Storage upload stalled'));
-        }
-      }, 3000);
-
-      uploadTask.on(
-        'state_changed',
-        (snap) => {
-          lastProgressAt = Date.now();
-          if (snap.totalBytes > 0) {
-            const pct = Math.min(98, Math.round((snap.bytesTransferred / snap.totalBytes) * 100));
-            onProgress?.('uploading', pct);
-          }
-        },
-        (err) => {
-          window.clearInterval(stallWatch);
-          reject(err);
-        },
-        () => {
-          window.clearInterval(stallWatch);
-          void getDownloadURL(uploadTask.snapshot.ref).then(resolve).catch(reject);
-        }
-      );
-    });
-
-    onProgress?.('uploading', 100);
-    return downloadUrl;
-  } catch {
-    return null;
-  }
-}
-
 export async function uploadTVMediaFile(
   blob: Blob,
   onProgress?: (stage: 'compressing' | 'uploading' | 'saving', pct: number) => void
@@ -184,8 +128,8 @@ export async function uploadTVMediaFile(
   let workingBlob = blob;
   const rawMime = (blob.type || 'video/mp4').split(';')[0].trim().toLowerCase();
 
-  // Auto-compress videos over 100 MB so they still upload cleanly
-  if (workingBlob.size > MAX_TV_VIDEO_BYTES && (rawMime.startsWith('video/') || !rawMime)) {
+  // Always check & compress videos > 720p or > 10 MB before uploading
+  if (rawMime.startsWith('video/') || !rawMime) {
     onProgress?.('compressing', 5);
     workingBlob = await compressVideoToMaxBytes(
       workingBlob,
@@ -197,25 +141,35 @@ export async function uploadTVMediaFile(
 
   const mime = (workingBlob.type || rawMime || 'video/mp4').split(';')[0].trim().toLowerCase();
 
-  // 1) Upload full video file to Firebase Storage when authenticated (persistent global CDN URL)
-  if (auth.currentUser?.uid) {
-    onProgress?.('uploading', 5);
-    const storageUrl = await uploadToFirebaseStorage(
-      workingBlob,
-      mime,
-      auth.currentUser.uid,
-      onProgress
-    );
-    if (storageUrl) {
-      await cacheVideoBlobForUrl(storageUrl, workingBlob);
-      return storageUrl;
+  // 1) Primary: Upload compressed video (<=720p, <=10MB) to Cloudinary or Bunny Stream CDN
+  if (mime.startsWith('video/') && workingBlob.size <= 11 * 1024 * 1024) {
+    try {
+      onProgress?.('uploading', 20);
+      const cdnResp = await fetch('/api/tv/upload-cdn', {
+        method: 'POST',
+        headers: {
+          'Content-Type': mime || 'video/mp4',
+        },
+        body: workingBlob,
+      });
+      const cdnCt = cdnResp.headers.get('content-type') || '';
+      if (cdnResp.ok && cdnCt.includes('application/json')) {
+        const cdnJson = (await cdnResp.json()) as { url?: string; provider?: string };
+        if (cdnJson.url) {
+          await cacheVideoBlobForUrl(cdnJson.url, workingBlob);
+          onProgress?.('uploading', 100);
+          return cdnJson.url;
+        }
+      }
+    } catch {
+      // Fall through to Mirex streaming server if CDN keys are not configured yet
     }
   }
 
-  // 2) Try Mirex Node server (direct for <= 16 MB, chunked 4 MB parts up to 100 MB)
+  // 2) Fallback: Mirex HTTP Range Streaming server (adaptive byte-range chunks, not static Netlify/Firebase Storage)
   try {
     if (workingBlob.size <= 16 * 1024 * 1024) {
-      onProgress?.('uploading', 25);
+      onProgress?.('uploading', 35);
       const resp = await fetch('/api/tv/upload-video', {
         method: 'POST',
         headers: {
@@ -235,8 +189,8 @@ export async function uploadTVMediaFile(
           throw new Error(json.error);
         }
       }
-    } else if (workingBlob.size <= MAX_TV_VIDEO_BYTES) {
-      onProgress?.('uploading', 5);
+    } else if (workingBlob.size <= MAX_TV_VIDEO_BYTES * 2) {
+      onProgress?.('uploading', 10);
       const initResp = await fetch('/api/tv/upload-video/init', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -289,10 +243,9 @@ export async function uploadTVMediaFile(
     if (err instanceof Error && /Unsupported media/i.test(err.message)) {
       throw err;
     }
-    // Fall through cleanly to persistent Mirex local IndexedDB storage on static hosts
   }
 
-  // 3) Persistent Mirex IndexedDB storage fallback (supports up to 100 MB on any host — never shows "server unavailable")
+  // 3) Offline IndexedDB fallback when running without backend
   onProgress?.('saving', 90);
   const localUrl = await saveLocalVideoBlob(safeId('vid'), workingBlob);
   onProgress?.('saving', 100);
@@ -674,35 +627,32 @@ export function useMirexTV({
   const pinnedOfficialGroupSet = useMemo(() => new Set(PINNED_OFFICIAL_GROUP_IDS), []);
   const blockedUidSet = useMemo(() => new Set(blockedUids), [blockedUids]);
 
-  // Feed ordering algorithm:
-  // 1. Official 7 pinned groups first
-  // 2. Boosted videos (24h paid) & Prom King/Queen creators
-  // 3. Followed creators
-  // 4. Most liked & most viewed
+  // TikTok-style For You Algorithm:
+  // Combines Official 7 groups, 24h paid Boost, Prom King/Queen creators,
+  // Followed affinity, engagement velocity (likes*4 + comments*5 + views + gifts), and recency freshness
   const rankedVideos = useMemo(() => {
     const now = Date.now();
+    const scoreVideo = (v: MirexTVVideo): number => {
+      const ageHours = Math.max(0.25, (now - (v.createdAt || now)) / 3_600_000);
+      const isOfficial = pinnedOfficialGroupSet.has(v.groupId) ? 180 : 0;
+      const isBoosted = v.boostedUntil > now ? 260 : 0;
+      const isProm = promCreatorUidSet.has(v.creatorId) ? 90 : 0;
+      const isFollowed = followingUidSet.has(v.creatorId) ? 55 : 0;
+      const engagement =
+        v.viewsCount * 1.2 +
+        v.likedByIds.length * 4 +
+        v.commentsCount * 5 +
+        Math.round((v.giftsUgxTotal || 0) / 250);
+      const freshnessBoost = Math.max(0, 140 / Math.pow(ageHours + 1.5, 0.72));
+      return isBoosted + isOfficial + isProm + isFollowed + engagement + freshnessBoost;
+    };
+
     return videos
       .filter((v) => !blockedUidSet.has(v.creatorId))
       .slice()
       .sort((a, b) => {
-        const aOfficial = pinnedOfficialGroupSet.has(a.groupId) ? 1 : 0;
-        const bOfficial = pinnedOfficialGroupSet.has(b.groupId) ? 1 : 0;
-        if (aOfficial !== bOfficial) return bOfficial - aOfficial;
-
-        const aBoostOrProm =
-          (a.boostedUntil > now ? 2 : 0) + (promCreatorUidSet.has(a.creatorId) ? 1 : 0);
-        const bBoostOrProm =
-          (b.boostedUntil > now ? 2 : 0) + (promCreatorUidSet.has(b.creatorId) ? 1 : 0);
-        if (aBoostOrProm !== bBoostOrProm) return bBoostOrProm - aBoostOrProm;
-
-        const aFollowed = followingUidSet.has(a.creatorId) ? 1 : 0;
-        const bFollowed = followingUidSet.has(b.creatorId) ? 1 : 0;
-        if (aFollowed !== bFollowed) return bFollowed - aFollowed;
-
-        const aScore = a.likedByIds.length * 3 + a.viewsCount;
-        const bScore = b.likedByIds.length * 3 + b.viewsCount;
-        if (aScore !== bScore) return bScore - aScore;
-
+        const diff = scoreVideo(b) - scoreVideo(a);
+        if (Math.abs(diff) > 0.01) return diff;
         return b.createdAt - a.createdAt;
       });
   }, [
@@ -844,15 +794,17 @@ export function useMirexTV({
         }
       };
 
+      // Optimistically bump real view count immediately in UI after >3s real watch
+      markViewedLocally();
+      setVideos((prev) => {
+        const next = prev.map((v) =>
+          v.id === video.id ? { ...v, viewsCount: v.viewsCount + 1, updatedAt: Date.now() } : v
+        );
+        saveLocal(LOCAL_TV_VIDEOS_KEY, next.slice(0, 24));
+        return next;
+      });
+
       if (!isCloudMode || !firebaseUser) {
-        markViewedLocally();
-        setVideos((prev) => {
-          const next = prev.map((v) =>
-            v.id === video.id ? { ...v, viewsCount: v.viewsCount + 1, updatedAt: Date.now() } : v
-          );
-          saveLocal(LOCAL_TV_VIDEOS_KEY, next);
-          return next;
-        });
         return;
       }
 
@@ -879,7 +831,6 @@ export function useMirexTV({
             updatedAt: serverTimestamp(),
           });
         });
-        markViewedLocally();
       } catch {
         // Ignore silent view increment race conflicts
       }
@@ -969,22 +920,33 @@ export function useMirexTV({
         createdAt: Date.now(),
       };
 
+      // Optimistically bump commentsCount right away so UI reacts immediately
+      setVideos((prev) =>
+        prev.map((v) =>
+          v.id === video.id
+            ? { ...v, commentsCount: v.commentsCount + 1, updatedAt: Date.now() }
+            : v
+        )
+      );
+
       if (!isCloudMode || !firebaseUser) {
         const prevList = localCommentsMap[video.id] || [];
         const nextMap = { ...localCommentsMap, [video.id]: [entry, ...prevList] };
         setLocalCommentsMap(nextMap);
         saveLocal(LOCAL_TV_COMMENTS_KEY, nextMap);
-        setVideos((prev) => {
-          const next = prev.map((v) =>
+        saveLocal(
+          LOCAL_TV_VIDEOS_KEY,
+          videos.map((v) =>
             v.id === video.id
               ? { ...v, commentsCount: v.commentsCount + 1, updatedAt: Date.now() }
               : v
-          );
-          saveLocal(LOCAL_TV_VIDEOS_KEY, next);
-          return next;
-        });
+          )
+        );
         return;
       }
+
+      const latestCommentsCount =
+        videos.find((v) => v.id === video.id)?.commentsCount ?? video.commentsCount;
 
       try {
         await setDoc(doc(db, 'tv_videos', video.id, 'comments', commentId), {
@@ -992,7 +954,7 @@ export function useMirexTV({
           createdAt: serverTimestamp(),
         });
         await updateDoc(doc(db, 'tv_videos', video.id), {
-          commentsCount: video.commentsCount + 1,
+          commentsCount: latestCommentsCount + 1,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -1006,6 +968,7 @@ export function useMirexTV({
       localCommentsMap,
       userPublic.displayName,
       userPublic.photoUrl,
+      videos,
     ]
   );
 

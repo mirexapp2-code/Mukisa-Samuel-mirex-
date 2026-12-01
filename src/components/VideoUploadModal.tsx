@@ -33,6 +33,7 @@ interface VideoUploadModalProps {
   communityGroups: DiscoverableGroup[];
   initialVideoFile?: File | null;
   initialCaption?: string;
+  initialMusicTrack?: BuiltinMusicTrack | null;
   onPublish: (input: {
     mediaBlob: Blob;
     caption: string;
@@ -96,6 +97,7 @@ export function VideoUploadModal({
   communityGroups,
   initialVideoFile = null,
   initialCaption = '',
+  initialMusicTrack = null,
   onPublish,
   onAlsoPostStatus,
 }: VideoUploadModalProps) {
@@ -194,6 +196,10 @@ export function VideoUploadModal({
       return;
     }
 
+    if (initialMusicTrack) {
+      setSelectedMusic(initialMusicTrack);
+      setPreviewMusicMuted(false);
+    }
     if (initialVideoFile) {
       const url = URL.createObjectURL(initialVideoFile);
       setMediaBlob(initialVideoFile);
@@ -203,7 +209,7 @@ export function VideoUploadModal({
     } else if (initialCaption) {
       setCaption(initialCaption);
     }
-  }, [open, initialVideoFile, initialCaption]);
+  }, [open, initialVideoFile, initialCaption, initialMusicTrack]);
 
   // Sync camera stream when on source step
   useEffect(() => {
@@ -362,8 +368,8 @@ export function VideoUploadModal({
     setPublishing(true);
     setUploadProgressLabel(
       mediaBlob.size > MAX_TV_VIDEO_BYTES
-        ? 'Auto-compressing video under 100 MB...'
-        : 'Uploading to Mirex Vibes...'
+        ? 'Compressing to 720p (max 10 MB)...'
+        : 'Optimizing for fast streaming...'
     );
     try {
       const grp = allGroups.find((g) => g.id === selectedGroupId);
@@ -385,9 +391,9 @@ export function VideoUploadModal({
         trimEndSec,
         onProgress: (stage, pct) => {
           if (stage === 'compressing') {
-            setUploadProgressLabel(`Auto-compressing... ${pct}%`);
+            setUploadProgressLabel(`Compressing <=720p · 10 MB... ${pct}%`);
           } else if (stage === 'uploading') {
-            setUploadProgressLabel(`Uploading video... ${pct}%`);
+            setUploadProgressLabel(`Uploading to CDN... ${pct}%`);
           } else {
             setUploadProgressLabel('Saving to Mirex Vibes...');
           }
@@ -451,7 +457,7 @@ export function VideoUploadModal({
             {step === 'source' ? 'Record or Pick Video' : 'Edit & Post to Mirex Vibes'}
           </p>
           <p className="text-[11px] text-white/60">
-            Max {DURATION_OPTIONS.find((d) => d.sec === durationLimitSec)?.label} · Up to {MAX_TV_VIDEO_MB} MB
+            Max {DURATION_OPTIONS.find((d) => d.sec === durationLimitSec)?.label} · Max 720p · {MAX_TV_VIDEO_MB} MB
           </p>
         </div>
 
@@ -870,11 +876,15 @@ export function VideoUploadModal({
             {mediaBlob && (
               <div className="px-3 py-2 rounded-xl bg-white/5 border border-white/10 text-[11.5px] text-white/80 flex items-center justify-between gap-2">
                 <span>
-                  Size: <strong className="text-white">{formatFileSizeMB(mediaBlob.size)}</strong> (Limit: {MAX_TV_VIDEO_MB} MB · 3m max)
+                  Size: <strong className="text-white">{formatFileSizeMB(mediaBlob.size)}</strong> (Max 720p · {MAX_TV_VIDEO_MB} MB)
                 </span>
-                {mediaBlob.size > MAX_TV_VIDEO_BYTES && (
+                {mediaBlob.size > MAX_TV_VIDEO_BYTES ? (
                   <span className="text-amber-300 font-bold">
                     Auto-compresses &le;{MAX_TV_VIDEO_MB} MB
+                  </span>
+                ) : (
+                  <span className="text-[#25D366] font-bold">
+                    Fast mobile-ready size
                   </span>
                 )}
               </div>

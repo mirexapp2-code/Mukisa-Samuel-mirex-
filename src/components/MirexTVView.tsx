@@ -30,6 +30,7 @@ import {
   Volume2,
   VolumeX,
   Wallet,
+  Wifi,
   X,
 } from 'lucide-react';
 import type {
@@ -52,7 +53,16 @@ import {
 import { Avatar } from './Avatar';
 import { VideoUploadModal } from './VideoUploadModal';
 import { ShareToMirexModal } from './ShareToMirexModal';
-import { useResolvedMediaState, warmVideoCache } from '../lib/videoMedia';
+import { BUILTIN_MUSIC_CATALOG, type BuiltinMusicTrack } from '../data/ugandanMusicFallback';
+import {
+  getAdaptiveVideoSrc,
+  resolveAdaptiveQuality,
+  useNetworkConnectionState,
+  useResolvedMediaState,
+  warmVideoCache,
+  type ResolvedQualityTier,
+  type VideoQualityMode,
+} from '../lib/videoMedia';
 import {
   checkMomoPaymentStatus,
   clearPendingMomoCheckout,
@@ -208,30 +218,39 @@ function ResolvedVideo({
   rawSrc,
   posterUrl,
   filterCss,
+  qualityTier = '360p',
   videoRef,
   shouldPlay = false,
   wantMuted = true,
   playbackRate = 1,
   onReadyToPlay,
   onLoadStatusChange,
+  onBufferingStall,
   onLoadedData,
   onCanPlay,
   onError,
   onWaiting,
+  onStalled,
   onPlaying,
   ...rest
 }: React.VideoHTMLAttributes<HTMLVideoElement> & {
   rawSrc: string;
   posterUrl?: string;
   filterCss?: string;
+  qualityTier?: ResolvedQualityTier;
   videoRef?: (el: HTMLVideoElement | null) => void;
   shouldPlay?: boolean;
   wantMuted?: boolean;
   playbackRate?: number;
   onReadyToPlay?: (el: HTMLVideoElement) => void;
   onLoadStatusChange?: (status: VideoLoadStatus) => void;
+  onBufferingStall?: () => void;
 }) {
-  const { src, resolving, unresolvable } = useResolvedMediaState(rawSrc);
+  const adaptiveSrc = useMemo(
+    () => getAdaptiveVideoSrc(rawSrc, qualityTier),
+    [qualityTier, rawSrc]
+  );
+  const { src, resolving, unresolvable } = useResolvedMediaState(adaptiveSrc);
   const localElRef = useRef<HTMLVideoElement | null>(null);
   const [status, setStatus] = useState<VideoLoadStatus>(() =>
     !rawSrc ? 'error' : 'loading'
@@ -256,17 +275,26 @@ function ResolvedVideo({
     }
   }, [reportStatus, resolving, src, unresolvable]);
 
-  // Auto-skip if active video stays stuck loading > 7s without delivering first frame
+  // If video buffers > 2.2s while playing, step down adaptive quality immediately before failing > 7s
   useEffect(() => {
     if (!shouldPlay || status === 'ready' || status === 'error') return;
-    const timer = window.setTimeout(() => {
+    const stepDownTimer = window.setTimeout(() => {
+      const el = localElRef.current;
+      if (el && el.readyState < 3) {
+        onBufferingStall?.();
+      }
+    }, 2200);
+    const failTimer = window.setTimeout(() => {
       const el = localElRef.current;
       if (!el || el.readyState < 2) {
         reportStatus('error');
       }
-    }, 7000);
-    return () => window.clearTimeout(timer);
-  }, [reportStatus, shouldPlay, status]);
+    }, 7500);
+    return () => {
+      window.clearTimeout(stepDownTimer);
+      window.clearTimeout(failTimer);
+    };
+  }, [onBufferingStall, reportStatus, shouldPlay, status]);
 
   const attachRef = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -322,7 +350,12 @@ function ResolvedVideo({
           if (statusRef.current !== 'error') {
             reportStatus('buffering');
           }
+          onBufferingStall?.();
           onWaiting?.(e);
+        }}
+        onStalled={(e) => {
+          onBufferingStall?.();
+          onStalled?.(e);
         }}
         onError={(e) => {
           reportStatus('error');
@@ -344,7 +377,11 @@ function ResolvedVideo({
           <div className="relative z-10 flex flex-col items-center gap-2">
             <Loader2 className="w-9 h-9 text-[#25D366] animate-spin" />
             <span className="text-xs font-bold text-white/90 drop-shadow">
-              {status === 'error' ? 'Skipping unavailable video...' : 'Loading video...'}
+              {status === 'error'
+                ? 'Skipping unavailable video...'
+                : status === 'buffering'
+                  ? `Adapting to ${qualityTier} for smooth play...`
+                  : `Loading ${qualityTier}...`}
             </span>
           </div>
         </div>
@@ -513,15 +550,43 @@ export function MirexTVView({
 }: MirexTVViewProps) {
   const [feedMode, setFeedMode] = useState<'foryou' | 'following'>('foryou');
   const [hashtagFilter, setHashtagFilter] = useState<string>('');
+  const [soundFilter, setSoundFilter] = useState<{ id: string; title: string } | null>(null);
+  const [trendingSoundsOpen, setTrendingSoundsOpen] = useState(false);
+  const [presetMusicTrack, setPresetMusicTrack] = useState<BuiltinMusicTrack | null>(null);
   const [activeSlideIndex, setActiveSlideIndex] = useState(0);
+
+  // Adaptive network quality: low quality first (360p/240p), 720p HD only on WiFi, step down on stall
+  const netState = useNetworkConnectionState();
+  const [qualityMode, setQualityMode] = useState<VideoQualityMode>('auto');
+  const [stallCount, setStallCount] = useState(0);
+  const [initialLowStart, setInitialLowStart] = useState(true);
+
+  useEffect(() => {
+    if (!isVisible) return;
+    setInitialLowStart(true);
+    const t = window.setTimeout(() => setInitialLowStart(false), 3500);
+    return () => window.clearTimeout(t);
+  }, [isVisible]);
+
+  const activeQualityTier = useMemo(
+    () => resolveAdaptiveQuality(qualityMode, stallCount, netState, initialLowStart),
+    [initialLowStart, netState, qualityMode, stallCount]
+  );
+
+  const cycleQualityMode = () => {
+    setStallCount(0);
+    setQualityMode((cur) =>
+      cur === 'auto' ? '240p' : cur === '240p' ? '360p' : cur === '360p' ? '720p' : 'auto'
+    );
+  };
+
   // Start muted before first tap so browsers always allow immediate autoplay, then unlock sound on first tap
   const [soundUnlocked, setSoundUnlocked] = useState(false);
   const [userMuted, setUserMuted] = useState(false);
   const isMuted = !soundUnlocked || userMuted;
   const [pausedByTapId, setPausedByTapId] = useState<string | null>(null);
   const [failedSlideIds, setFailedSlideIds] = useState<Set<string>>(() => new Set());
-  const [preloadReady, setPreloadReady] = useState(false);
-  const [settledFirstThreeIds, setSettledFirstThreeIds] = useState<Set<string>>(() => new Set());
+  const [likedAnimVideoId, setLikedAnimVideoId] = useState<string | null>(null);
   const [progressBySlideId, setProgressBySlideId] = useState<
     Record<string, { currentTime: number; duration: number }>
   >({});
@@ -572,6 +637,7 @@ export function MirexTVView({
   const watchProgressMsRef = useRef<Record<string, number>>({});
   const viewTriggeredRef = useRef<Set<string>>(new Set());
   const lastTapRef = useRef<{ id: string; at: number } | null>(null);
+  const lastStallAtRef = useRef<number>(0);
 
   useEffect(() => {
     if (pendingUploadFile || pendingUploadCaption) {
@@ -585,7 +651,41 @@ export function MirexTVView({
     setLoadedVideoLimit(3);
     setActiveSlideIndex(0);
     slideRefs.current[0]?.scrollIntoView({ behavior: 'auto' });
-  }, [feedMode, hashtagFilter]);
+  }, [feedMode, hashtagFilter, soundFilter]);
+
+  // Trending sounds derived from active video usage + Ugandan catalog hits
+  const trendingSounds = useMemo(() => {
+    const counts = new Map<string, { track: BuiltinMusicTrack; count: number }>();
+    BUILTIN_MUSIC_CATALOG.slice(0, 12).forEach((track) => {
+      counts.set(track.id, { track, count: 0 });
+    });
+    videos.forEach((v) => {
+      if (!v.musicTrackId && !v.musicTitle) return;
+      const key = v.musicTrackId || `custom_${v.musicTitle.toLowerCase()}`;
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, {
+          count: 1,
+          track: {
+            id: key,
+            title: v.musicTitle || 'Original Sound',
+            artist: v.musicArtist || v.creatorName,
+            album: 'Trending on Mirex',
+            coverUrl: '',
+            previewUrl: v.musicPreviewUrl || '',
+            durationSec: 30,
+            category: 'Trending',
+            source: 'builtin',
+          },
+        });
+      }
+    });
+    return Array.from(counts.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 14);
+  }, [videos]);
 
   const filteredVideos = useMemo(() => {
     let list = videos;
@@ -600,8 +700,15 @@ export function MirexTVView({
           v.caption.toLowerCase().includes(hLow)
       );
     }
+    if (soundFilter) {
+      list = list.filter(
+        (v) =>
+          v.musicTrackId === soundFilter.id ||
+          v.musicTitle.toLowerCase() === soundFilter.title.toLowerCase()
+      );
+    }
     return list;
-  }, [feedMode, followingUidSet, hashtagFilter, videos]);
+  }, [feedMode, followingUidSet, hashtagFilter, soundFilter, videos]);
 
   useEffect(() => {
     const targetId = justPublishedVideoId || initialVideoId;
@@ -632,12 +739,12 @@ export function MirexTVView({
     return out;
   }, [activeAds, visibleVideos]);
 
-  // Lazy load next 3 videos as user scrolls near bottom
+  // Lazy load next 2 videos as user scrolls near bottom
   useEffect(() => {
     if (!isVisible || slides.length === 0) return;
     if (activeSlideIndex >= slides.length - 2) {
       if (loadedVideoLimit < filteredVideos.length) {
-        setLoadedVideoLimit((prev) => Math.min(filteredVideos.length, prev + 3));
+        setLoadedVideoLimit((prev) => Math.min(filteredVideos.length, prev + 2));
       } else {
         onLoadMoreVideos?.();
       }
@@ -651,59 +758,28 @@ export function MirexTVView({
     slides.length,
   ]);
 
-  // Warm cache for first 3 videos immediately + active video so feed opens fast
+  // Preload ONLY the NEXT 1 video in low-data adaptive quality (never all videos!)
   useEffect(() => {
-    slides.slice(0, 3).forEach((slide) => {
-      if (slide.kind === 'video' && slide.video.videoUrl) {
-        warmVideoCache(slide.video.videoUrl);
-      }
-    });
     if (!isVisible) return;
-    const activeSlide = slides[activeSlideIndex];
-    if (activeSlide?.kind === 'video' && activeSlide.video.videoUrl) {
-      warmVideoCache(activeSlide.video.videoUrl);
+    const nextSlide = slides[activeSlideIndex + 1];
+    if (nextSlide?.kind === 'video' && nextSlide.video.videoUrl) {
+      const lowNextUrl = getAdaptiveVideoSrc(
+        nextSlide.video.videoUrl,
+        activeQualityTier === '720p' ? '360p' : activeQualityTier
+      );
+      const t = window.setTimeout(() => warmVideoCache(lowNextUrl), 600);
+      return () => window.clearTimeout(t);
     }
-  }, [activeSlideIndex, isVisible, slides]);
+  }, [activeQualityTier, activeSlideIndex, isVisible, slides]);
 
-  const firstThreeVideoSlideIds = useMemo(
-    () =>
-      slides
-        .filter((s) => s.kind === 'video')
-        .slice(0, 3)
-        .map((s) => s.id),
-    [slides]
-  );
-
-  // Mark feed ready once first 3 videos have settled (loaded/failed) or 1.6s cap elapses
-  useEffect(() => {
-    if (preloadReady) return;
-    if (isLoadingFeed && slides.length === 0) return;
-    if (slides.length === 0) {
-      setPreloadReady(true);
-      return;
-    }
-    const allSettled =
-      firstThreeVideoSlideIds.length > 0 &&
-      firstThreeVideoSlideIds.every((id) => settledFirstThreeIds.has(id));
-    if (allSettled) {
-      setPreloadReady(true);
-      return;
-    }
-    const capTimer = window.setTimeout(() => {
-      setPreloadReady(true);
-    }, 1600);
-    return () => window.clearTimeout(capTimer);
-  }, [firstThreeVideoSlideIds, isLoadingFeed, preloadReady, settledFirstThreeIds, slides.length]);
+  const handleBufferingStall = useCallback(() => {
+    const now = Date.now();
+    if (now - lastStallAtRef.current < 2200) return;
+    lastStallAtRef.current = now;
+    setStallCount((c) => Math.min(2, c + 1));
+  }, []);
 
   const markSlideSettled = useCallback((slideId: string, status: VideoLoadStatus) => {
-    if (status === 'ready' || status === 'error') {
-      setSettledFirstThreeIds((prev) => {
-        if (prev.has(slideId)) return prev;
-        const next = new Set(prev);
-        next.add(slideId);
-        return next;
-      });
-    }
     if (status === 'error') {
       setFailedSlideIds((prev) => {
         if (prev.has(slideId)) return prev;
@@ -771,14 +847,14 @@ export function MirexTVView({
     }
   }, [justPublishedVideoId, slides]);
 
-  // Observe visible slide
+  // Observe visible slide with snappy 0.55 threshold for instant TikTok swipe handoff
   useEffect(() => {
     const container = feedContainerRef.current;
     if (!container) return;
     const observer = new IntersectionObserver(
       (entries) => {
         entries.forEach((entry) => {
-          if (entry.isIntersecting && entry.intersectionRatio >= 0.65) {
+          if (entry.isIntersecting && entry.intersectionRatio >= 0.55) {
             const idx = Number((entry.target as HTMLElement).dataset.slideIndex || 0);
             if (!Number.isNaN(idx)) {
               setActiveSlideIndex(idx);
@@ -786,7 +862,7 @@ export function MirexTVView({
           }
         });
       },
-      { root: container, threshold: [0.65] }
+      { root: container, threshold: [0.55] }
     );
 
     slideRefs.current.forEach((el) => {
@@ -929,6 +1005,8 @@ export function MirexTVView({
       }, 800);
 
       if (!video.likedByIds.includes(currentUid)) {
+        setLikedAnimVideoId(video.id);
+        window.setTimeout(() => setLikedAnimVideoId((cur) => (cur === video.id ? null : cur)), 500);
         void onToggleLike(video);
       }
       return;
@@ -1127,26 +1205,26 @@ export function MirexTVView({
   );
 
   return (
-    <div className="fixed inset-0 z-40 bg-[#090B0E] text-white flex flex-col select-none">
+    <div className="fixed inset-0 z-40 bg-[#090B0E] text-white flex flex-col">
       <audio ref={bgMusicRef} className="hidden" />
 
       {/* Top Overlay Header */}
-      <div className="absolute top-0 inset-x-0 z-30 px-3 pt-3 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-2 pointer-events-none">
-        <div className="flex items-center gap-2 pointer-events-auto min-w-0">
+      <div className="absolute top-0 inset-x-0 z-30 px-3 pt-3 pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent flex items-center justify-between gap-1.5 pointer-events-none">
+        <div className="flex items-center gap-1.5 pointer-events-auto min-w-0 overflow-x-auto no-scrollbar">
           <button
             type="button"
             onClick={onExitMirexTV}
-            className="w-10 h-10 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer shrink-0"
+            className="w-9 h-9 rounded-full bg-black/55 backdrop-blur-md border border-white/15 flex items-center justify-center cursor-pointer shrink-0"
             aria-label="Back to Updates"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-4 h-4" />
           </button>
 
-          <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 shrink-0">
+          <div className="inline-flex items-center gap-0.5 p-0.5 rounded-full bg-black/55 backdrop-blur-md border border-white/15 shrink-0">
             <button
               type="button"
               onClick={() => setFeedMode('foryou')}
-              className={`px-3 py-1 rounded-full text-xs font-extrabold cursor-pointer ${
+              className={`px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer ${
                 feedMode === 'foryou' ? 'bg-white text-black' : 'text-white/75'
               }`}
             >
@@ -1155,13 +1233,38 @@ export function MirexTVView({
             <button
               type="button"
               onClick={() => setFeedMode('following')}
-              className={`px-3 py-1 rounded-full text-xs font-extrabold cursor-pointer ${
+              className={`px-2.5 py-1 rounded-full text-xs font-extrabold cursor-pointer ${
                 feedMode === 'following' ? 'bg-white text-black' : 'text-white/75'
               }`}
             >
               Following
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setTrendingSoundsOpen(true)}
+            className={`h-8 px-2.5 rounded-full text-[11px] font-extrabold flex items-center gap-1 cursor-pointer shrink-0 border ${
+              soundFilter
+                ? 'bg-[#25D366] text-[#052814] border-[#25D366]'
+                : 'bg-black/55 backdrop-blur-md text-white/90 border-white/15'
+            }`}
+          >
+            <Music className="w-3.5 h-3.5" />
+            <span className="max-w-[76px] truncate">
+              {soundFilter ? soundFilter.title : 'Sounds'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={cycleQualityMode}
+            title="Adaptive Video Quality (Low Data first, HD on WiFi)"
+            className="h-8 px-2 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-[10.5px] font-extrabold text-white/90 flex items-center gap-1 cursor-pointer shrink-0"
+          >
+            <Wifi className={`w-3 h-3 ${activeQualityTier === '720p' ? 'text-[#25D366]' : 'text-amber-300'}`} />
+            <span>{qualityMode === 'auto' ? `${activeQualityTier}` : qualityMode}</span>
+          </button>
 
           {hashtagFilter && (
             <button
@@ -1173,23 +1276,37 @@ export function MirexTVView({
               <X className="w-3 h-3" />
             </button>
           )}
+
+          {soundFilter && (
+            <button
+              type="button"
+              onClick={() => setSoundFilter(null)}
+              className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center cursor-pointer shrink-0"
+              title="Clear sound filter"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+        <div className="flex items-center gap-1.5 pointer-events-auto shrink-0">
           {isOwnerAdmin && (
             <button
               type="button"
               onClick={() => setAdminPanelOpen(true)}
-              className="h-10 px-3 rounded-full bg-amber-500 text-[#231702] font-extrabold text-xs flex items-center gap-1.5 shadow-lg cursor-pointer"
+              className="h-9 px-2.5 rounded-full bg-amber-500 text-[#231702] font-extrabold text-xs flex items-center gap-1 shadow-lg cursor-pointer"
             >
-              <Crown className="w-4 h-4" />
+              <Crown className="w-3.5 h-3.5" />
               <span>Owner</span>
             </button>
           )}
           <button
             type="button"
-            onClick={() => setUploadOpen(true)}
-            className="h-10 px-3.5 rounded-full bg-[#25D366] text-[#052814] font-extrabold text-xs flex items-center gap-1.5 shadow-lg cursor-pointer"
+            onClick={() => {
+              setPresetMusicTrack(null);
+              setUploadOpen(true);
+            }}
+            className="h-9 px-3 rounded-full bg-[#25D366] text-[#052814] font-extrabold text-xs flex items-center gap-1 shadow-lg cursor-pointer"
           >
             <Plus className="w-4 h-4 stroke-[2.75]" />
             <span>Upload</span>
@@ -1202,7 +1319,7 @@ export function MirexTVView({
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3 bg-[#090B0E]">
           <Loader2 className="w-10 h-10 text-[#25D366] animate-spin" />
           <p className="text-sm font-bold text-white">Loading Mirex Vibes...</p>
-          <p className="text-xs text-white/60">Preloading For You videos</p>
+          <p className="text-xs text-white/60">Starting in fast {activeQualityTier} stream</p>
         </div>
       ) : slides.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
@@ -1211,21 +1328,26 @@ export function MirexTVView({
           </div>
           <div className="space-y-1 max-w-xs">
             <h3 className="text-lg font-extrabold">
-              {hashtagFilter
-                ? `No videos for ${hashtagFilter}`
-                : feedMode === 'following'
-                  ? 'Follow creators to see their videos here'
-                  : 'Welcome to Mirex Vibes'}
+              {soundFilter
+                ? `No videos using "${soundFilter.title}" yet`
+                : hashtagFilter
+                  ? `No videos for ${hashtagFilter}`
+                  : feedMode === 'following'
+                    ? 'Follow creators to see their videos here'
+                    : 'Welcome to Mirex Vibes'}
             </h3>
             <p className="text-xs text-white/65">
-              Tap the + Upload button to record a 15s–3m clip or upload from your gallery. Official 7 Groups show at the top!
+              Tap the + Upload button to record a 15s–3m clip or upload from your gallery. Videos auto-compress to fast 720p (&le;10 MB)!
             </p>
           </div>
           <div className="flex items-center gap-2">
-            {hashtagFilter && (
+            {(hashtagFilter || soundFilter) && (
               <button
                 type="button"
-                onClick={() => setHashtagFilter('')}
+                onClick={() => {
+                  setHashtagFilter('');
+                  setSoundFilter(null);
+                }}
                 className="px-4 py-2.5 rounded-full bg-white/12 text-xs font-bold cursor-pointer"
               >
                 Clear Filter
@@ -1257,9 +1379,8 @@ export function MirexTVView({
               type="button"
               onClick={() => {
                 setFailedSlideIds(new Set());
+                setStallCount(1);
                 setActiveSlideIndex(0);
-                setPreloadReady(false);
-                setSettledFirstThreeIds(new Set());
                 slideRefs.current[0]?.scrollIntoView({ behavior: 'auto' });
               }}
               className="px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-extrabold text-xs cursor-pointer"
@@ -1279,16 +1400,12 @@ export function MirexTVView({
       ) : (
         <div
           ref={feedContainerRef}
-          className="flex-1 overflow-y-auto snap-y snap-mandatory no-scrollbar relative"
+          className="flex-1 overflow-y-auto snap-y snap-mandatory overscroll-y-contain no-scrollbar relative"
         >
-          {!preloadReady && (
-            <div className="absolute inset-0 z-40 bg-[#090B0E]/95 flex flex-col items-center justify-center gap-3 pointer-events-auto">
-              <Loader2 className="w-10 h-10 text-[#25D366] animate-spin" />
-              <p className="text-sm font-bold text-white">Preloading Mirex Vibes...</p>
-            </div>
-          )}
           {slides.map((slide, idx) => {
-            const inVideoWindow = Math.abs(idx - activeSlideIndex) <= 1 || idx < 3;
+            // Preload ONLY current slide + next 1 slide (saves mobile data!)
+            const inVideoWindow = idx === activeSlideIndex || idx === activeSlideIndex + 1;
+            const slidePreload = idx === activeSlideIndex ? 'auto' : 'metadata';
             if (slide.kind === 'ad') {
               const ad = slide.ad;
               const isAdSlideActive = isVisible && idx === activeSlideIndex;
@@ -1299,7 +1416,7 @@ export function MirexTVView({
                     slideRefs.current[idx] = el;
                   }}
                   data-slide-index={idx}
-                  className="snap-start h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
+                  className="snap-start snap-always h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
                 >
                   {ad.mediaType === 'video' ? (
                     inVideoWindow ? (
@@ -1308,9 +1425,11 @@ export function MirexTVView({
                           videoRefs.current[slide.id] = el;
                         }}
                         rawSrc={ad.mediaUrl}
+                        qualityTier={activeQualityTier}
                         shouldPlay={isAdSlideActive}
                         wantMuted={isMuted}
-                        preload="auto"
+                        preload={slidePreload}
+                        onBufferingStall={handleBufferingStall}
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -1375,7 +1494,7 @@ export function MirexTVView({
                   slideRefs.current[idx] = el;
                 }}
                 data-slide-index={idx}
-                className="snap-start h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
+                className="snap-start snap-always h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
               >
                 {/* Video Surface (Double-tap to Like, Single-tap to Play/Pause, First tap turns sound ON) */}
                 <div
@@ -1390,10 +1509,12 @@ export function MirexTVView({
                       rawSrc={video.videoUrl}
                       posterUrl={video.thumbnailUrl}
                       filterCss={video.filterCss || 'none'}
+                      qualityTier={activeQualityTier}
                       shouldPlay={isSlideActive}
                       wantMuted={wantSlideMuted}
                       playbackRate={video.playbackRate || 1}
-                      preload="auto"
+                      preload={slidePreload}
+                      onBufferingStall={handleBufferingStall}
                       onLoadStatusChange={(st) => markSlideSettled(slide.id, st)}
                       style={{ filter: video.filterCss || 'none' }}
                       onReadyToPlay={(el) => {
@@ -1485,10 +1606,10 @@ export function MirexTVView({
                   {heartBursts.map((hb) => (
                     <div
                       key={hb.id}
-                      style={{ left: hb.x - 40, top: hb.y - 40 }}
-                      className="pointer-events-none absolute z-30 animate-ping"
+                      style={{ left: hb.x - 44, top: hb.y - 44 }}
+                      className="pointer-events-none absolute z-30 animate-heart-burst"
                     >
-                      <Heart className="w-20 h-20 text-rose-500 fill-rose-500 drop-shadow-2xl" />
+                      <Heart className="w-22 h-22 text-rose-500 fill-rose-500 drop-shadow-[0_6px_18px_rgba(244,63,94,0.65)]" />
                     </div>
                   ))}
                 </div>
@@ -1570,40 +1691,53 @@ export function MirexTVView({
                     </p>
                   )}
 
-                  <div className="flex items-center gap-3 text-xs text-white/80">
-                    <span className="inline-flex items-center gap-1 font-semibold">
-                      <Eye className="w-3.5 h-3.5" />
+                  <div className="flex items-center gap-3 text-xs text-white/85 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/45 border border-white/10 font-bold tabular-nums">
+                      <Eye className="w-3.5 h-3.5 text-[#25D366]" />
                       {formatCompactCount(video.viewsCount)} views
                     </span>
                     {video.musicTitle && (
-                      <span className="inline-flex items-center gap-1 truncate max-w-[200px] font-semibold">
+                      <button
+                        type="button"
+                        onClick={() => setTrendingSoundsOpen(true)}
+                        className="inline-flex items-center gap-1 truncate max-w-[210px] font-semibold hover:text-[#25D366] cursor-pointer"
+                      >
                         <Music className="w-3.5 h-3.5 text-[#25D366] shrink-0" />
                         <span className="truncate">
                           {video.musicTitle} · {video.musicArtist}
                         </span>
-                      </span>
+                      </button>
                     )}
                   </div>
                 </div>
 
                 {/* Right Vertical Action Rail (>= 44px touch targets) */}
-                <div className="absolute right-3 bottom-[104px] lg:bottom-7 z-20 flex flex-col items-center gap-3.5">
+                <div className="absolute right-3 bottom-[104px] lg:bottom-7 z-20 flex flex-col items-center gap-3">
                   <button
                     type="button"
-                    onClick={() => void onToggleLike(video)}
-                    className="flex flex-col items-center gap-1 cursor-pointer"
+                    onClick={() => {
+                      if (!isLiked) {
+                        setLikedAnimVideoId(video.id);
+                        window.setTimeout(
+                          () => setLikedAnimVideoId((cur) => (cur === video.id ? null : cur)),
+                          500
+                        );
+                      }
+                      void onToggleLike(video);
+                    }}
+                    className="flex flex-col items-center gap-1 cursor-pointer group"
                     aria-label="Like video"
                   >
                     <span
                       className={`w-11 h-11 rounded-full flex items-center justify-center backdrop-blur-md transition-transform active:scale-125 ${
                         isLiked
-                          ? 'bg-rose-500/25 text-rose-500'
+                          ? 'bg-rose-500/30 text-rose-500 ring-2 ring-rose-500/40'
                           : 'bg-black/50 text-white'
-                      }`}
+                      } ${likedAnimVideoId === video.id ? 'animate-heart-pop' : ''}`}
                     >
                       <Heart className={`w-6 h-6 ${isLiked ? 'fill-rose-500' : ''}`} />
                     </span>
-                    <span className="text-[11px] font-bold drop-shadow">
+                    <span className="text-[11px] font-bold drop-shadow tabular-nums">
                       {formatCompactCount(video.likedByIds.length)}
                     </span>
                   </button>
@@ -1706,6 +1840,19 @@ export function MirexTVView({
                     <MoreVertical className="w-5 h-5" />
                   </button>
 
+                  {/* Spinning Vinyl Music Disc */}
+                  <button
+                    type="button"
+                    onClick={() => setTrendingSoundsOpen(true)}
+                    className={`w-10 h-10 rounded-full bg-gradient-to-tr from-[#181B20] via-[#2F3540] to-[#111317] border-2 border-white/25 flex items-center justify-center shadow-lg cursor-pointer ${
+                      isSlideActive ? 'animate-vinyl-spin' : ''
+                    }`}
+                    title={video.musicTitle ? `Sound: ${video.musicTitle}` : 'Trending Sounds'}
+                    aria-label="Trending Sounds"
+                  >
+                    <Music className="w-4 h-4 text-[#25D366]" />
+                  </button>
+
                   {canDelete && (
                     <span className="sr-only">Creator or Owner</span>
                   )}
@@ -1782,16 +1929,19 @@ export function MirexTVView({
         open={uploadOpen}
         onClose={() => {
           setUploadOpen(false);
+          setPresetMusicTrack(null);
           onClearPendingUpload?.();
         }}
         officialGroups={officialGroups}
         communityGroups={communityGroups}
         initialVideoFile={pendingUploadFile}
         initialCaption={pendingUploadCaption}
+        initialMusicTrack={presetMusicTrack}
         onPublish={async (input) => {
           const created = await onPublishVideo(input);
           setFeedMode('foryou');
           setHashtagFilter('');
+          setSoundFilter(null);
           if (created?.id) {
             setJustPublishedVideoId(created.id);
           }
@@ -1856,10 +2006,21 @@ export function MirexTVView({
             <form
               onSubmit={async (e) => {
                 e.preventDefault();
-                if (!commentText.trim()) return;
-                const txt = commentText;
+                const clean = commentText.trim().slice(0, 500);
+                if (!clean || !commentsVideo) return;
                 setCommentText('');
-                await onAddComment(commentsVideo, txt);
+                // Optimistically show new comment immediately before Firestore round-trip
+                const optimisticItem: MirexTVComment = {
+                  id: `opt_${Date.now()}`,
+                  videoId: commentsVideo.id,
+                  authorId: currentUid,
+                  authorName: userPublic.displayName || 'Mirex User',
+                  authorPhotoUrl: userPublic.photoUrl || '',
+                  text: clean,
+                  createdAt: Date.now(),
+                };
+                setCommentsList((prev) => [optimisticItem, ...prev]);
+                await onAddComment(commentsVideo, clean);
               }}
               className="p-3 border-t border-white/10 flex items-center gap-2 bg-[#0D1116]"
             >
@@ -2614,6 +2775,66 @@ export function MirexTVView({
                   </div>
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Trending Sounds Sheet */}
+      {trendingSoundsOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/75 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          onClick={() => setTrendingSoundsOpen(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md bg-[#12161B] border border-white/10 rounded-t-3xl sm:rounded-2xl max-h-[80vh] flex flex-col overflow-hidden"
+          >
+            <div className="px-4 py-3.5 border-b border-white/10 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Music className="w-5 h-5 text-[#25D366]" />
+                <h4 className="font-extrabold text-sm">Trending Sounds on Mirex</h4>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTrendingSoundsOpen(false)}
+                className="p-1.5 rounded-full bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto divide-y divide-white/8">
+              {trendingSounds.map(({ track, count }) => (
+                <div
+                  key={track.id}
+                  className="px-4 py-3 flex items-center justify-between gap-3 hover:bg-white/5"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSoundFilter({ id: track.id, title: track.title });
+                      setTrendingSoundsOpen(false);
+                    }}
+                    className="min-w-0 flex-1 text-left cursor-pointer"
+                  >
+                    <p className="text-sm font-bold text-white truncate">{track.title}</p>
+                    <p className="text-xs text-white/60 truncate">
+                      {track.artist} · {count > 0 ? `${count} video${count === 1 ? '' : 's'}` : track.category}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPresetMusicTrack(track);
+                      setTrendingSoundsOpen(false);
+                      setUploadOpen(true);
+                    }}
+                    className="px-3 py-1.5 rounded-full bg-[#25D366] text-[#052814] text-xs font-extrabold shrink-0 cursor-pointer"
+                  >
+                    Use Sound
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
         </div>
