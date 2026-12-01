@@ -57,12 +57,12 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
         </span>
       </div>
 
-      <div className="flex flex-col items-center gap-1 text-center px-4">
-        <span className="text-xs text-[#D9FDD3]/80 tracking-wide">
-          encrypted messaging
+      <div className="flex flex-col items-center gap-1.5 text-center px-4 pb-2">
+        <span className="text-[11px] uppercase tracking-[0.18em] text-[#D9FDD3]/75">
+          from
         </span>
-        <span className="text-xs font-medium tracking-wide text-white/90">
-          from Mukisa Samuel The Company, Busamaga, Mbale Uganda
+        <span className="text-xs sm:text-sm font-semibold tracking-wide text-white/95">
+          Mukisa Samuel The Company, Busamaga Mbale,Uganda
         </span>
       </div>
     </div>

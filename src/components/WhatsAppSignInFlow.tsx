@@ -465,10 +465,13 @@ export function WhatsAppSignInFlow({
               Continue as Guest
             </button>
 
-            <div className="pt-2 flex flex-col items-center gap-2">
+            <div className="pt-2 flex flex-col items-center gap-1.5 text-center">
               <span className="inline-flex items-center gap-1 text-[11px] text-[#8696A0]">
                 <Lock className="w-3 h-3 text-[#1DAA61]" />
                 End-to-end private Mirex messaging
+              </span>
+              <span className="text-[11.5px] font-semibold text-[#54656F] dark:text-[#AEBAC1]">
+                from Mukisa Samuel The Company, Busamaga Mbale,Uganda
               </span>
             </div>
           </div>
