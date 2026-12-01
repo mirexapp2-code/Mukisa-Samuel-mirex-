@@ -11,7 +11,6 @@ export type PrivacyLevel = 'everyone' | 'contacts' | 'nobody';
 export type MediaQuality = 'hd' | 'standard';
 export type AppTheme = 'light' | 'dark';
 export type ActiveTab =
-  | 'vibes'
   | 'chats'
   | 'music'
   | 'livechat'

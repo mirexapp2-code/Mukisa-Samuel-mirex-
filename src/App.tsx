@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CircleDot,
-  Film,
   Image as ImageIcon,
   Lock,
   MessageCircle,
@@ -42,7 +41,6 @@ import { MusicPlayerOverlay } from './components/MusicPlayerOverlay';
 import { PhotosView } from './components/PhotosView';
 import { ProfileView } from './components/ProfileView';
 import { PromPaymentModal, type PromTargetOption } from './components/PromPaymentModal';
-import { MirexTVView } from './components/MirexTVView';
 import { ShareToMirexModal } from './components/ShareToMirexModal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { SplashScreen } from './components/SplashScreen';
@@ -56,7 +54,6 @@ import { useMirexStore } from './hooks/useMirexStore';
 import { useWebRTCCall } from './hooks/useWebRTCCall';
 import { useRewardsAndWorld } from './hooks/useRewardsAndWorld';
 import { useGroupsAndProm } from './hooks/useGroupsAndProm';
-import { useMirexTV } from './hooks/useMirexTV';
 import { getStoredGuestUser } from './lib/guestUser';
 import { compressImageFile } from './lib/mediaUtils';
 import type {
@@ -71,7 +68,7 @@ const OFFLINE_PREVIEW_KEY = 'mirex_offline_preview_v1';
 
 function MirexApp() {
   const [showSplash, setShowSplash] = useState(true);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('vibes');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('chats');
   const [overlayView, setOverlayView] = useState<'profile' | 'photos' | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [contactsModalOpen, setContactsModalOpen] = useState(false);
@@ -177,38 +174,13 @@ function MirexApp() {
     caption: string;
   } | null>(null);
 
-  useEffect(() => {
-    if (mirexTVOpen) {
-      setMirexTVMounted(true);
-    }
-  }, [mirexTVOpen]);
-
-  const mirexTV = useMirexTV({
-    firebaseUser: store.firebaseUser,
-    currentUid: store.currentUid,
-    userPublic: store.userPublic,
-    isCloudMode: store.isCloudMode,
-    rewardProfile: rewards.rewardProfile,
-    activePromCrowns: groupsAndProm.activePromCrowns,
-    promHistory: groupsAndProm.myPromHistory,
-    blockedUids: store.userPrivate.blockedUids || [],
-    notify: store.notify,
-  });
-
-  // Handle ?tv=<videoId> deep-links & incoming Android/OS Web Share Target (?share-target=1)
+  // Handle incoming Android/OS Web Share Target (?share-target=1)
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const tvId = params.get('tv');
     const isShareTarget = params.get('share-target') === '1';
     const qTitle = params.get('title') || '';
     const qText = params.get('text') || '';
     const qUrl = params.get('url') || '';
-
-    if (tvId) {
-      setDeepLinkVideoId(tvId);
-      setActiveTab('vibes');
-      setMirexTVOpen(true);
-    }
 
     if (isShareTarget || qTitle || qText || qUrl) {
       void (async () => {
@@ -414,11 +386,6 @@ function MirexApp() {
     [store.activeConvId, store.conversations]
   );
   const isChatScreen = Boolean(activeConversation) || activeTab === 'livechat';
-  const isMirexTVVisible =
-    !onboardingActive &&
-    overlayView === null &&
-    !activeConversation &&
-    (activeTab === 'vibes' || (mirexTVOpen && activeTab === 'updates'));
 
   // Clean browser/device Back navigation across open overlays & active chat
   useEffect(() => {
@@ -556,7 +523,6 @@ function MirexApp() {
     icon: typeof MessageSquare;
     badge?: number;
   }> = [
-    { id: 'vibes', label: 'Vibes', icon: Film },
     { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnreadChats },
     { id: 'music', label: 'Music', icon: Music },
     { id: 'livechat', label: 'Chat', icon: MessageCircle },
@@ -628,8 +594,7 @@ function MirexApp() {
     }
 
     switch (activeTab) {
-      case 'vibes':
-        return <div className="h-full w-full bg-[#090B0E]" />;
+
       case 'chats':
         return (
           <ChatListPane
@@ -749,9 +714,6 @@ function MirexApp() {
               setActiveTab('chats');
               store.notify(`Reply sent to ${authorName}`);
             }}
-            mirexTVOpen={mirexTVOpen}
-            onOpenMirexTV={setMirexTVOpen}
-            mirexTVVideoCount={mirexTV.videos.length}
           />
         );
       case 'communities':
@@ -1067,19 +1029,14 @@ function MirexApp() {
                 onClick={() => {
                   setOverlayView(null);
                   setActiveTab(item.id);
-                  if (item.id === 'vibes') {
-                    setMirexTVOpen(true);
+                  setOverlayView(null);
+                  if (
+                    item.id === 'football' ||
+                    item.id === 'worldroom' ||
+                    item.id === 'livechat' ||
+                    item.id === 'music'
+                  ) {
                     store.setActiveConvId('');
-                  } else {
-                    setMirexTVOpen(false);
-                    if (
-                      item.id === 'football' ||
-                      item.id === 'worldroom' ||
-                      item.id === 'livechat' ||
-                      item.id === 'music'
-                    ) {
-                      store.setActiveConvId('');
-                    }
                   }
                 }}
                 title={item.label}
@@ -1191,19 +1148,13 @@ function MirexApp() {
                   type="button"
                   onClick={() => {
                     setActiveTab(item.id);
-                    if (item.id === 'vibes') {
-                      setMirexTVOpen(true);
+                    if (
+                      item.id === 'football' ||
+                      item.id === 'worldroom' ||
+                      item.id === 'livechat' ||
+                      item.id === 'music'
+                    ) {
                       store.setActiveConvId('');
-                    } else {
-                      setMirexTVOpen(false);
-                      if (
-                        item.id === 'football' ||
-                        item.id === 'worldroom' ||
-                        item.id === 'livechat' ||
-                        item.id === 'music'
-                      ) {
-                        store.setActiveConvId('');
-                      }
                     }
                   }}
                   className="relative flex flex-col items-center justify-center h-full gap-1 cursor-pointer shrink-0 min-w-[56px] px-1"
@@ -1588,74 +1539,10 @@ function MirexApp() {
         onEndCall={rtc.endCall}
       />
 
-      {/* Persistent Mirex Vibes Video Feed (Keep-alive across tab switches so playback resumes seamlessly) */}
-      {mirexTVMounted && (
-        <div
-          aria-hidden={!isMirexTVVisible}
-          className={
-            isMirexTVVisible
-              ? 'fixed inset-0 lg:left-[68px] z-50'
-              : 'fixed inset-0 lg:left-[68px] -z-10 opacity-0 pointer-events-none invisible'
-          }
-        >
-          <MirexTVView
-            currentUid={store.currentUid}
-            userPublic={store.userPublic}
-            isCloudMode={store.isCloudMode}
-            isVisible={isMirexTVVisible}
-            isLoadingFeed={mirexTV.videosLoading}
-            videos={mirexTV.videos}
-            followingUidSet={mirexTV.followingUidSet}
-            activeAds={mirexTV.activeAds}
-            allAds={mirexTV.ads}
-            reports={mirexTV.reports}
-            ownerLedger={mirexTV.ownerLedger}
-            ownerRevenueSummary={mirexTV.ownerRevenueSummary}
-            isOwnerAdmin={mirexTV.isOwnerAdmin}
-            promCreatorUidSet={mirexTV.promCreatorUidSet}
-            rewardProfile={rewards.rewardProfile}
-            officialGroups={groupsAndProm.officialGroups}
-            communityGroups={groupsAndProm.communityGroups}
-            conversations={store.conversations}
-            initialVideoId={deepLinkVideoId}
-            pendingUploadFile={pendingTVUpload?.file || null}
-            pendingUploadCaption={pendingTVUpload?.caption || ''}
-            onClearPendingUpload={() => setPendingTVUpload(null)}
-            onLoadMoreVideos={mirexTV.loadMoreVideos}
-            getCreatorStats={mirexTV.getCreatorStats}
-            onExitMirexTV={() => {
-              setMirexTVOpen(false);
-              if (activeTab === 'vibes') {
-                setActiveTab('chats');
-              }
-            }}
-            onPublishVideo={mirexTV.publishVideo}
-            onAlsoPostStatus={async (st) => {
-              await store.createStatus(st);
-            }}
-            onIncrementView={mirexTV.incrementView}
-            onToggleLike={mirexTV.toggleLike}
-            onSubscribeComments={mirexTV.subscribeComments}
-            onAddComment={mirexTV.addComment}
-            onToggleFollow={mirexTV.toggleFollow}
-            onSendGift={mirexTV.sendCreatorGift}
-            onBoostVideo={mirexTV.boostVideo}
-            onReportVideo={mirexTV.reportVideo}
-            onDeleteVideo={mirexTV.deleteVideo}
-            onBlockUser={store.blockUser}
-            onCreateAd={mirexTV.createSponsoredAd}
-            onToggleAdActive={mirexTV.toggleAdActive}
-            onDeleteAd={mirexTV.deleteAd}
-            onSendToGroup={handleShareToMirexGroup}
-            onSendToDirectChat={handleShareToDirectChat}
-            onRequireSignIn={() => setAuthModalOpen(true)}
-            onNotify={store.notify}
-          />
-        </div>
-      )}
+
 
       {/* Global Music Mini Bar & Full Music Player Modal (Hidden completely on chat screen, Mirex Vibes & onboarding) */}
-      <MusicPlayerOverlay isChatScreen={isChatScreen || isMirexTVVisible || onboardingActive} />
+      <MusicPlayerOverlay isChatScreen={isChatScreen || onboardingActive} />
 
       {/* Photo Lightbox */}
       {lightboxPhoto && (
@@ -1789,11 +1676,7 @@ function MirexApp() {
         onPostToStatus={async (st) => {
           await store.createStatus(st);
         }}
-        onOpenMirexTVUpload={(file, caption) => {
-          setPendingTVUpload({ file, caption });
-          setActiveTab('vibes');
-          setMirexTVOpen(true);
-        }}
+
         onNotify={store.notify}
       />
 
