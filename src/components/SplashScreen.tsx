@@ -8,8 +8,8 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
   const [fading, setFading] = useState(false);
 
   useEffect(() => {
-    const fadeTimer = setTimeout(() => setFading(true), 1750);
-    const doneTimer = setTimeout(() => onDone(), 2000);
+    const fadeTimer = setTimeout(() => setFading(true), 950);
+    const doneTimer = setTimeout(() => onDone(), 1200);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);

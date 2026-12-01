@@ -408,6 +408,11 @@ export function useMirexTV({
     loadLocal<Record<string, MirexTVComment[]>>(LOCAL_TV_COMMENTS_KEY, {})
   );
 
+  const [videosLoading, setVideosLoading] = useState<boolean>(() => {
+    const cached = loadLocal<MirexTVVideo[]>(LOCAL_TV_VIDEOS_KEY, []);
+    return isCloudMode && cached.length === 0;
+  });
+
   const [tvLimit, setTvLimit] = useState(12);
   const loadMoreVideos = useCallback(() => {
     setTvLimit((prev) => Math.min(120, prev + 9));
@@ -420,7 +425,11 @@ export function useMirexTV({
 
   // Paginated Firestore real-time listener for Mirex Vibes videos (loads 12 initially, +9 as user scrolls)
   useEffect(() => {
-    if (!isCloudMode || !firebaseUser) return;
+    if (!isCloudMode || !firebaseUser) {
+      setVideosLoading(false);
+      return;
+    }
+    setVideosLoading((prev) => prev || videos.length === 0);
 
     const qVideos = query(collection(db, 'tv_videos'), orderBy('createdAt', 'desc'), limit(tvLimit));
     const unsubVideos = onSnapshot(
@@ -462,9 +471,11 @@ export function useMirexTV({
           };
         });
         setVideos(list);
+        setVideosLoading(false);
         saveLocal(LOCAL_TV_VIDEOS_KEY, list.slice(0, 24));
       },
       (err) => {
+        setVideosLoading(false);
         handleFirestoreError(err, OperationType.LIST, 'tv_videos');
       }
     );
@@ -1453,6 +1464,7 @@ export function useMirexTV({
   return {
     videos: rankedVideos,
     allVideos: videos,
+    videosLoading,
     loadMoreVideos,
     follows,
     followingUidSet,

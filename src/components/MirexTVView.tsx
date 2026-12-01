@@ -52,7 +52,7 @@ import {
 import { Avatar } from './Avatar';
 import { VideoUploadModal } from './VideoUploadModal';
 import { ShareToMirexModal } from './ShareToMirexModal';
-import { useResolvedMediaUrl, warmVideoCache } from '../lib/videoMedia';
+import { useResolvedMediaState, warmVideoCache } from '../lib/videoMedia';
 import {
   checkMomoPaymentStatus,
   clearPendingMomoCheckout,
@@ -92,6 +92,7 @@ interface MirexTVViewProps {
   pendingUploadFile?: File | null;
   pendingUploadCaption?: string;
   isVisible?: boolean;
+  isLoadingFeed?: boolean;
   onClearPendingUpload?: () => void;
   onLoadMoreVideos?: () => void;
   getCreatorStats: (creatorUid: string) => {
@@ -201,66 +202,154 @@ function safePlayVideo(el: HTMLVideoElement, wantMuted: boolean): void {
   }
 }
 
+type VideoLoadStatus = 'loading' | 'ready' | 'buffering' | 'error';
+
 function ResolvedVideo({
   rawSrc,
+  posterUrl,
+  filterCss,
   videoRef,
   shouldPlay = false,
   wantMuted = true,
   playbackRate = 1,
   onReadyToPlay,
+  onLoadStatusChange,
   onLoadedData,
   onCanPlay,
+  onError,
+  onWaiting,
+  onPlaying,
   ...rest
 }: React.VideoHTMLAttributes<HTMLVideoElement> & {
   rawSrc: string;
+  posterUrl?: string;
+  filterCss?: string;
   videoRef?: (el: HTMLVideoElement | null) => void;
   shouldPlay?: boolean;
   wantMuted?: boolean;
   playbackRate?: number;
   onReadyToPlay?: (el: HTMLVideoElement) => void;
+  onLoadStatusChange?: (status: VideoLoadStatus) => void;
 }) {
-  const src = useResolvedMediaUrl(rawSrc);
+  const { src, resolving, unresolvable } = useResolvedMediaState(rawSrc);
   const localElRef = useRef<HTMLVideoElement | null>(null);
+  const [status, setStatus] = useState<VideoLoadStatus>(() =>
+    !rawSrc ? 'error' : 'loading'
+  );
+  const statusRef = useRef<VideoLoadStatus>(status);
+
+  const reportStatus = useCallback(
+    (next: VideoLoadStatus) => {
+      if (statusRef.current === next) return;
+      statusRef.current = next;
+      setStatus(next);
+      onLoadStatusChange?.(next);
+    },
+    [onLoadStatusChange]
+  );
+
+  useEffect(() => {
+    if (unresolvable || (!resolving && !src)) {
+      reportStatus('error');
+    } else if (statusRef.current === 'error' && src) {
+      reportStatus('loading');
+    }
+  }, [reportStatus, resolving, src, unresolvable]);
+
+  // Auto-skip if active video stays stuck loading > 7s without delivering first frame
+  useEffect(() => {
+    if (!shouldPlay || status === 'ready' || status === 'error') return;
+    const timer = window.setTimeout(() => {
+      const el = localElRef.current;
+      if (!el || el.readyState < 2) {
+        reportStatus('error');
+      }
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [reportStatus, shouldPlay, status]);
 
   const attachRef = useCallback(
     (el: HTMLVideoElement | null) => {
       localElRef.current = el;
+      if (el) {
+        el.muted = wantMuted;
+      }
       videoRef?.(el);
     },
-    [videoRef]
+    [videoRef, wantMuted]
   );
 
   useEffect(() => {
     const el = localElRef.current;
-    if (!el || !src || !shouldPlay) return;
+    if (!el || !src) return;
+    el.muted = wantMuted;
+    if (!shouldPlay) return;
     el.playbackRate = playbackRate || 1;
     safePlayVideo(el, wantMuted);
   }, [playbackRate, shouldPlay, src, wantMuted]);
 
   return (
-    <video
-      ref={attachRef}
-      src={src || undefined}
-      autoPlay={shouldPlay}
-      loop
-      playsInline
-      preload={rest.preload || 'auto'}
-      onLoadedData={(e) => {
-        onLoadedData?.(e);
-        if (shouldPlay) {
-          onReadyToPlay?.(e.currentTarget);
-          safePlayVideo(e.currentTarget, wantMuted);
-        }
-      }}
-      onCanPlay={(e) => {
-        onCanPlay?.(e);
-        if (shouldPlay && e.currentTarget.paused) {
-          onReadyToPlay?.(e.currentTarget);
-          safePlayVideo(e.currentTarget, wantMuted);
-        }
-      }}
-      {...rest}
-    />
+    <div className="relative w-full h-full bg-[#090B0E] flex items-center justify-center overflow-hidden">
+      <video
+        ref={attachRef}
+        src={src || undefined}
+        autoPlay={shouldPlay}
+        muted={wantMuted}
+        loop
+        playsInline
+        preload={rest.preload || 'auto'}
+        onLoadedData={(e) => {
+          reportStatus('ready');
+          onLoadedData?.(e);
+          if (shouldPlay) {
+            onReadyToPlay?.(e.currentTarget);
+            safePlayVideo(e.currentTarget, wantMuted);
+          }
+        }}
+        onCanPlay={(e) => {
+          reportStatus('ready');
+          onCanPlay?.(e);
+          if (shouldPlay && e.currentTarget.paused) {
+            onReadyToPlay?.(e.currentTarget);
+            safePlayVideo(e.currentTarget, wantMuted);
+          }
+        }}
+        onPlaying={(e) => {
+          reportStatus('ready');
+          onPlaying?.(e);
+        }}
+        onWaiting={(e) => {
+          if (statusRef.current !== 'error') {
+            reportStatus('buffering');
+          }
+          onWaiting?.(e);
+        }}
+        onError={(e) => {
+          reportStatus('error');
+          onError?.(e);
+        }}
+        {...rest}
+      />
+
+      {status !== 'ready' && (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black/75 z-10 gap-2.5 px-6 text-center">
+          {posterUrl && status !== 'error' && (
+            <img
+              src={posterUrl}
+              alt=""
+              className="absolute inset-0 w-full h-full object-cover opacity-35 blur-xs"
+              style={filterCss ? { filter: filterCss } : undefined}
+            />
+          )}
+          <div className="relative z-10 flex flex-col items-center gap-2">
+            <Loader2 className="w-9 h-9 text-[#25D366] animate-spin" />
+            <span className="text-xs font-bold text-white/90 drop-shadow">
+              {status === 'error' ? 'Skipping unavailable video...' : 'Loading video...'}
+            </span>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -397,6 +486,7 @@ export function MirexTVView({
   pendingUploadFile,
   pendingUploadCaption,
   isVisible = true,
+  isLoadingFeed = false,
   onClearPendingUpload,
   onLoadMoreVideos,
   getCreatorStats,
@@ -429,6 +519,9 @@ export function MirexTVView({
   const [userMuted, setUserMuted] = useState(false);
   const isMuted = !soundUnlocked || userMuted;
   const [pausedByTapId, setPausedByTapId] = useState<string | null>(null);
+  const [failedSlideIds, setFailedSlideIds] = useState<Set<string>>(() => new Set());
+  const [preloadReady, setPreloadReady] = useState(false);
+  const [settledFirstThreeIds, setSettledFirstThreeIds] = useState<Set<string>>(() => new Set());
   const [progressBySlideId, setProgressBySlideId] = useState<
     Record<string, { currentTime: number; duration: number }>
   >({});
@@ -490,6 +583,8 @@ export function MirexTVView({
 
   useEffect(() => {
     setLoadedVideoLimit(3);
+    setActiveSlideIndex(0);
+    slideRefs.current[0]?.scrollIntoView({ behavior: 'auto' });
   }, [feedMode, hashtagFilter]);
 
   const filteredVideos = useMemo(() => {
@@ -556,14 +651,97 @@ export function MirexTVView({
     slides.length,
   ]);
 
-  // Warm cache on-demand only for the currently active video
+  // Warm cache for first 3 videos immediately + active video so feed opens fast
   useEffect(() => {
+    slides.slice(0, 3).forEach((slide) => {
+      if (slide.kind === 'video' && slide.video.videoUrl) {
+        warmVideoCache(slide.video.videoUrl);
+      }
+    });
     if (!isVisible) return;
     const activeSlide = slides[activeSlideIndex];
     if (activeSlide?.kind === 'video' && activeSlide.video.videoUrl) {
       warmVideoCache(activeSlide.video.videoUrl);
     }
   }, [activeSlideIndex, isVisible, slides]);
+
+  const firstThreeVideoSlideIds = useMemo(
+    () =>
+      slides
+        .filter((s) => s.kind === 'video')
+        .slice(0, 3)
+        .map((s) => s.id),
+    [slides]
+  );
+
+  // Mark feed ready once first 3 videos have settled (loaded/failed) or 1.6s cap elapses
+  useEffect(() => {
+    if (preloadReady) return;
+    if (isLoadingFeed && slides.length === 0) return;
+    if (slides.length === 0) {
+      setPreloadReady(true);
+      return;
+    }
+    const allSettled =
+      firstThreeVideoSlideIds.length > 0 &&
+      firstThreeVideoSlideIds.every((id) => settledFirstThreeIds.has(id));
+    if (allSettled) {
+      setPreloadReady(true);
+      return;
+    }
+    const capTimer = window.setTimeout(() => {
+      setPreloadReady(true);
+    }, 1600);
+    return () => window.clearTimeout(capTimer);
+  }, [firstThreeVideoSlideIds, isLoadingFeed, preloadReady, settledFirstThreeIds, slides.length]);
+
+  const markSlideSettled = useCallback((slideId: string, status: VideoLoadStatus) => {
+    if (status === 'ready' || status === 'error') {
+      setSettledFirstThreeIds((prev) => {
+        if (prev.has(slideId)) return prev;
+        const next = new Set(prev);
+        next.add(slideId);
+        return next;
+      });
+    }
+    if (status === 'error') {
+      setFailedSlideIds((prev) => {
+        if (prev.has(slideId)) return prev;
+        const next = new Set(prev);
+        next.add(slideId);
+        return next;
+      });
+    }
+  }, []);
+
+  // Auto-skip to next playable video whenever active video fails to load
+  useEffect(() => {
+    if (!isVisible || slides.length === 0) return;
+    const activeSlide = slides[activeSlideIndex];
+    if (!activeSlide || activeSlide.kind !== 'video') return;
+    if (!failedSlideIds.has(activeSlide.id)) return;
+
+    const nextPlayableIdx = slides.findIndex(
+      (s, i) => i > activeSlideIndex && (s.kind !== 'video' || !failedSlideIds.has(s.id))
+    );
+    const fallbackIdx =
+      nextPlayableIdx >= 0
+        ? nextPlayableIdx
+        : slides.findIndex((s) => s.kind !== 'video' || !failedSlideIds.has(s.id));
+
+    if (fallbackIdx >= 0 && fallbackIdx !== activeSlideIndex) {
+      const skipTimer = window.setTimeout(() => {
+        setActiveSlideIndex(fallbackIdx);
+        slideRefs.current[fallbackIdx]?.scrollIntoView({ behavior: 'smooth' });
+      }, 350);
+      return () => window.clearTimeout(skipTimer);
+    }
+  }, [activeSlideIndex, failedSlideIds, isVisible, slides]);
+
+  const allVideosFailed = useMemo(() => {
+    const videoSlides = slides.filter((s) => s.kind === 'video');
+    return videoSlides.length > 0 && videoSlides.every((s) => failedSlideIds.has(s.id));
+  }, [failedSlideIds, slides]);
 
   // Jump to initialVideoId if deep-linked via ?tv=
   useEffect(() => {
@@ -1020,7 +1198,13 @@ export function MirexTVView({
       </div>
 
       {/* Main Vertical TikTok Snap Feed */}
-      {slides.length === 0 ? (
+      {isLoadingFeed && slides.length === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3 bg-[#090B0E]">
+          <Loader2 className="w-10 h-10 text-[#25D366] animate-spin" />
+          <p className="text-sm font-bold text-white">Loading Mirex Vibes...</p>
+          <p className="text-xs text-white/60">Preloading For You videos</p>
+        </div>
+      ) : slides.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4">
           <div className="w-20 h-20 rounded-3xl bg-white/8 border border-white/10 flex items-center justify-center">
             <Film className="w-10 h-10 text-[#25D366]" />
@@ -1057,13 +1241,54 @@ export function MirexTVView({
             </button>
           </div>
         </div>
+      ) : allVideosFailed ? (
+        <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-4 bg-[#090B0E]">
+          <Loader2 className="w-10 h-10 text-[#25D366]" />
+          <div className="space-y-1 max-w-xs">
+            <h3 className="text-lg font-extrabold text-white">
+              Videos could not load right now
+            </h3>
+            <p className="text-xs text-white/65">
+              Check your connection and tap Retry, or upload a new video to Mirex Vibes.
+            </p>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setFailedSlideIds(new Set());
+                setActiveSlideIndex(0);
+                setPreloadReady(false);
+                setSettledFirstThreeIds(new Set());
+                slideRefs.current[0]?.scrollIntoView({ behavior: 'auto' });
+              }}
+              className="px-5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-extrabold text-xs cursor-pointer"
+            >
+              Retry Feed
+            </button>
+            <button
+              type="button"
+              onClick={() => setUploadOpen(true)}
+              className="px-5 py-2.5 rounded-full bg-[#25D366] text-[#052814] font-extrabold text-xs flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Upload Video</span>
+            </button>
+          </div>
+        </div>
       ) : (
         <div
           ref={feedContainerRef}
           className="flex-1 overflow-y-auto snap-y snap-mandatory no-scrollbar relative"
         >
+          {!preloadReady && (
+            <div className="absolute inset-0 z-40 bg-[#090B0E]/95 flex flex-col items-center justify-center gap-3 pointer-events-auto">
+              <Loader2 className="w-10 h-10 text-[#25D366] animate-spin" />
+              <p className="text-sm font-bold text-white">Preloading Mirex Vibes...</p>
+            </div>
+          )}
           {slides.map((slide, idx) => {
-            const inVideoWindow = Math.abs(idx - activeSlideIndex) <= 1;
+            const inVideoWindow = Math.abs(idx - activeSlideIndex) <= 1 || idx < 3;
             if (slide.kind === 'ad') {
               const ad = slide.ad;
               const isAdSlideActive = isVisible && idx === activeSlideIndex;
@@ -1163,10 +1388,13 @@ export function MirexTVView({
                         videoRefs.current[slide.id] = el;
                       }}
                       rawSrc={video.videoUrl}
+                      posterUrl={video.thumbnailUrl}
+                      filterCss={video.filterCss || 'none'}
                       shouldPlay={isSlideActive}
                       wantMuted={wantSlideMuted}
                       playbackRate={video.playbackRate || 1}
                       preload="auto"
+                      onLoadStatusChange={(st) => markSlideSettled(slide.id, st)}
                       style={{ filter: video.filterCss || 'none' }}
                       onReadyToPlay={(el) => {
                         const saved = playbackTimesRef.current[slide.id];
@@ -1436,14 +1664,19 @@ export function MirexTVView({
                         setUserMuted((m) => !m);
                       }
                     }}
-                    className="w-11 h-11 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center cursor-pointer"
-                    aria-label={isMuted ? 'Unmute' : 'Mute'}
+                    className="flex flex-col items-center gap-1 cursor-pointer"
+                    aria-label={isMuted ? 'Tap for sound' : 'Mute'}
                   >
-                    {isMuted ? (
-                      <VolumeX className="w-5 h-5 text-rose-400" />
-                    ) : (
-                      <Volume2 className="w-5 h-5 text-[#25D366]" />
-                    )}
+                    <span className="w-11 h-11 rounded-full bg-black/50 backdrop-blur-md flex items-center justify-center">
+                      {isMuted ? (
+                        <VolumeX className="w-5 h-5 text-rose-400" />
+                      ) : (
+                        <Volume2 className="w-5 h-5 text-[#25D366]" />
+                      )}
+                    </span>
+                    <span className="text-[10px] font-bold drop-shadow">
+                      {!soundUnlocked ? 'Tap sound' : isMuted ? 'Muted' : 'Sound'}
+                    </span>
                   </button>
 
                   {(video.creatorId === currentUid || isOwnerAdmin) && (

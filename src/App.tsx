@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CircleDot,
+  Film,
   Image as ImageIcon,
   Lock,
   MessageCircle,
@@ -70,7 +71,7 @@ const OFFLINE_PREVIEW_KEY = 'mirex_offline_preview_v1';
 
 function MirexApp() {
   const [showSplash, setShowSplash] = useState(true);
-  const [activeTab, setActiveTab] = useState<ActiveTab>('chats');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('vibes');
   const [overlayView, setOverlayView] = useState<'profile' | 'photos' | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [contactsModalOpen, setContactsModalOpen] = useState(false);
@@ -166,8 +167,8 @@ function MirexApp() {
   const [referEarnOpen, setReferEarnOpen] = useState(false);
   const [goldModalOpen, setGoldModalOpen] = useState(false);
   const [promModalOpen, setPromModalOpen] = useState(false);
-  const [mirexTVOpen, setMirexTVOpen] = useState(false);
-  const [mirexTVMounted, setMirexTVMounted] = useState(false);
+  const [mirexTVOpen, setMirexTVOpen] = useState(true);
+  const [mirexTVMounted, setMirexTVMounted] = useState(true);
   const [deepLinkVideoId, setDeepLinkVideoId] = useState<string | null>(null);
   const [incomingSharePayload, setIncomingSharePayload] =
     useState<IncomingSharePayload | null>(null);
@@ -205,7 +206,7 @@ function MirexApp() {
 
     if (tvId) {
       setDeepLinkVideoId(tvId);
-      setActiveTab('updates');
+      setActiveTab('vibes');
       setMirexTVOpen(true);
     }
 
@@ -414,10 +415,10 @@ function MirexApp() {
   );
   const isChatScreen = Boolean(activeConversation) || activeTab === 'livechat';
   const isMirexTVVisible =
-    mirexTVOpen &&
-    activeTab === 'updates' &&
+    !onboardingActive &&
     overlayView === null &&
-    !activeConversation;
+    !activeConversation &&
+    (activeTab === 'vibes' || (mirexTVOpen && activeTab === 'updates'));
 
   // Clean browser/device Back navigation across open overlays & active chat
   useEffect(() => {
@@ -555,6 +556,7 @@ function MirexApp() {
     icon: typeof MessageSquare;
     badge?: number;
   }> = [
+    { id: 'vibes', label: 'Vibes', icon: Film },
     { id: 'chats', label: 'Chats', icon: MessageSquare, badge: totalUnreadChats },
     { id: 'music', label: 'Music', icon: Music },
     { id: 'livechat', label: 'Chat', icon: MessageCircle },
@@ -626,6 +628,8 @@ function MirexApp() {
     }
 
     switch (activeTab) {
+      case 'vibes':
+        return <div className="h-full w-full bg-[#090B0E]" />;
       case 'chats':
         return (
           <ChatListPane
@@ -1060,9 +1064,14 @@ function MirexApp() {
               <button
                 key={item.id}
                 type="button"
-                  onClick={() => {
-                    setOverlayView(null);
-                    setActiveTab(item.id);
+                onClick={() => {
+                  setOverlayView(null);
+                  setActiveTab(item.id);
+                  if (item.id === 'vibes') {
+                    setMirexTVOpen(true);
+                    store.setActiveConvId('');
+                  } else {
+                    setMirexTVOpen(false);
                     if (
                       item.id === 'football' ||
                       item.id === 'worldroom' ||
@@ -1071,7 +1080,8 @@ function MirexApp() {
                     ) {
                       store.setActiveConvId('');
                     }
-                  }}
+                  }
+                }}
                 title={item.label}
                 aria-label={item.label}
                 className={`relative w-12 h-11 rounded-2xl flex items-center justify-center transition-colors cursor-pointer ${
@@ -1181,13 +1191,19 @@ function MirexApp() {
                   type="button"
                   onClick={() => {
                     setActiveTab(item.id);
-                    if (
-                      item.id === 'football' ||
-                      item.id === 'worldroom' ||
-                      item.id === 'livechat' ||
-                      item.id === 'music'
-                    ) {
+                    if (item.id === 'vibes') {
+                      setMirexTVOpen(true);
                       store.setActiveConvId('');
+                    } else {
+                      setMirexTVOpen(false);
+                      if (
+                        item.id === 'football' ||
+                        item.id === 'worldroom' ||
+                        item.id === 'livechat' ||
+                        item.id === 'music'
+                      ) {
+                        store.setActiveConvId('');
+                      }
                     }
                   }}
                   className="relative flex flex-col items-center justify-center h-full gap-1 cursor-pointer shrink-0 min-w-[56px] px-1"
@@ -1578,8 +1594,8 @@ function MirexApp() {
           aria-hidden={!isMirexTVVisible}
           className={
             isMirexTVVisible
-              ? 'fixed inset-0 z-50'
-              : 'fixed inset-0 -z-10 opacity-0 pointer-events-none invisible'
+              ? 'fixed inset-0 lg:left-[68px] z-50'
+              : 'fixed inset-0 lg:left-[68px] -z-10 opacity-0 pointer-events-none invisible'
           }
         >
           <MirexTVView
@@ -1587,6 +1603,7 @@ function MirexApp() {
             userPublic={store.userPublic}
             isCloudMode={store.isCloudMode}
             isVisible={isMirexTVVisible}
+            isLoadingFeed={mirexTV.videosLoading}
             videos={mirexTV.videos}
             followingUidSet={mirexTV.followingUidSet}
             activeAds={mirexTV.activeAds}
@@ -1606,7 +1623,12 @@ function MirexApp() {
             onClearPendingUpload={() => setPendingTVUpload(null)}
             onLoadMoreVideos={mirexTV.loadMoreVideos}
             getCreatorStats={mirexTV.getCreatorStats}
-            onExitMirexTV={() => setMirexTVOpen(false)}
+            onExitMirexTV={() => {
+              setMirexTVOpen(false);
+              if (activeTab === 'vibes') {
+                setActiveTab('chats');
+              }
+            }}
             onPublishVideo={mirexTV.publishVideo}
             onAlsoPostStatus={async (st) => {
               await store.createStatus(st);
@@ -1769,7 +1791,7 @@ function MirexApp() {
         }}
         onOpenMirexTVUpload={(file, caption) => {
           setPendingTVUpload({ file, caption });
-          setActiveTab('updates');
+          setActiveTab('vibes');
           setMirexTVOpen(true);
         }}
         onNotify={store.notify}

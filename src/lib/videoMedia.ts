@@ -145,33 +145,56 @@ export function getCachedPlayableMediaUrl(url: string): string {
   return '';
 }
 
-export function useResolvedMediaUrl(url: string): string {
-  const [resolved, setResolved] = useState<string>(() => getCachedPlayableMediaUrl(url));
+export function useResolvedMediaState(url: string): {
+  src: string;
+  resolving: boolean;
+  unresolvable: boolean;
+} {
+  const [state, setState] = useState<{
+    src: string;
+    resolving: boolean;
+    unresolvable: boolean;
+  }>(() => {
+    if (!url) return { src: '', resolving: false, unresolvable: true };
+    const cached = getCachedPlayableMediaUrl(url);
+    if (cached) return { src: cached, resolving: false, unresolvable: false };
+    return { src: '', resolving: true, unresolvable: false };
+  });
 
   useEffect(() => {
     if (!url) {
-      setResolved('');
+      setState({ src: '', resolving: false, unresolvable: true });
       return;
     }
     const cached = memoryUrlCache.get(url);
     if (cached) {
-      setResolved(cached);
+      setState({ src: cached, resolving: false, unresolvable: false });
       return;
     }
     if (!url.startsWith(IDB_PREFIX)) {
-      setResolved(url);
+      setState({ src: url, resolving: false, unresolvable: false });
       return;
     }
     let cancelled = false;
+    setState({ src: '', resolving: true, unresolvable: false });
     void resolvePlayableMediaUrl(url).then((res) => {
-      if (!cancelled) setResolved(res);
+      if (cancelled) return;
+      if (res) {
+        setState({ src: res, resolving: false, unresolvable: false });
+      } else {
+        setState({ src: '', resolving: false, unresolvable: true });
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [url]);
 
-  return resolved;
+  return state;
+}
+
+export function useResolvedMediaUrl(url: string): string {
+  return useResolvedMediaState(url).src;
 }
 
 async function transcodeVideoPass(params: {
