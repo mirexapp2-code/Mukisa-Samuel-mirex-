@@ -134,6 +134,7 @@ export function WhatsAppSignInFlow({
   const [profileName, setProfileName] = useState(
     userPublic.displayName === 'You (Mirex)' ? '' : userPublic.displayName
   );
+  const [profileAbout, setProfileAbout] = useState(userPublic.about || 'Hey there! I am using Mirex.');
   const [profilePhone, setProfilePhone] = useState(userPrivate.phone);
   const [profilePhoto, setProfilePhoto] = useState(userPublic.photoUrl);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -371,6 +372,7 @@ export function WhatsAppSignInFlow({
     try {
       await onUpdateProfile({
         displayName: trimmedName,
+        about: profileAbout.trim(),
         phone: profilePhone.trim(),
         photoUrl: profilePhoto,
       });
@@ -1045,6 +1047,21 @@ export function WhatsAppSignInFlow({
               </div>
 
               <div>
+                <label className="block text-xs font-medium text-[#54656F] dark:text-[#8696A0] mb-1">
+                  About (Status message)
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={profileAbout}
+                  onFocus={handleProfileInputFocus}
+                  onChange={(e) => setProfileAbout(e.target.value)}
+                  placeholder="Available, At work, In a meeting..."
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F0F2F5] dark:bg-[#202C33] border-b-2 border-[#00A884] text-sm text-[#111B21] dark:text-[#E9EDEF] focus:outline-none"
+                />
+              </div>
+
+              <div>
                 <label className="block text-xs font-medium text-[#54656F] dark:text-[#8696A0] mb-1 flex items-center gap-1.5">
                   <Phone className="w-3.5 h-3.5 text-[#1DAA61]" />
                   Phone number (optional — lets phone contacts find you on Mirex)
@@ -1074,7 +1091,7 @@ export function WhatsAppSignInFlow({
             )}
           </div>
 
-          <div className="shrink-0 px-5 pt-3 pb-5 bg-white dark:bg-[#111B21] border-t border-black/10 dark:border-white/10 shadow-[0_-6px_20px_rgba(0,0,0,0.08)]">
+          <div className="sticky bottom-0 left-0 right-0 z-30 px-5 pt-3 pb-6 bg-white dark:bg-[#111B21] border-t border-black/10 dark:border-white/10 shadow-[0_-6px_20px_rgba(0,0,0,0.12)]">
             <button
               ref={continueBtnRef}
               type="submit"
