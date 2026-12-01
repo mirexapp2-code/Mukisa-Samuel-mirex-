@@ -183,16 +183,49 @@ export function useRewardsAndWorld(params: {
   const [groupFanAwards, setGroupFanAwards] = useState<GroupFanAward[]>([]);
   const [goldMapByUid, setGoldMapByUid] = useState<Record<string, boolean>>({});
 
-  // Live Football & Transfer Alerts
-  const [liveMatches, setLiveMatches] = useState<LiveMatchItem[]>([]);
-  const [upcomingMatches, setUpcomingMatches] = useState<LiveMatchItem[]>([]);
-  const [finishedMatches, setFinishedMatches] = useState<LiveMatchItem[]>([]);
-  const [standings, setStandings] = useState<LiveStandingItem[]>([]);
+  // Live Football & Transfer Alerts (hydrated from cache immediately, refreshed in background)
+  const [cachedFootball] = useState<{
+    liveMatches?: LiveMatchItem[];
+    upcomingMatches?: LiveMatchItem[];
+    finishedMatches?: LiveMatchItem[];
+    standings?: LiveStandingItem[];
+    transferAlerts?: LiveNewsItem[];
+    allFootballNews?: LiveNewsItem[];
+    breakingBanner?: LiveNewsItem | null;
+    footballSyncedAt?: number;
+  } | null>(() => {
+    try {
+      const raw = localStorage.getItem('mirex_football_cache_v1');
+      return raw ? (JSON.parse(raw) as Record<string, unknown>) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [liveMatches, setLiveMatches] = useState<LiveMatchItem[]>(
+    () => (Array.isArray(cachedFootball?.liveMatches) ? cachedFootball.liveMatches : [])
+  );
+  const [upcomingMatches, setUpcomingMatches] = useState<LiveMatchItem[]>(
+    () => (Array.isArray(cachedFootball?.upcomingMatches) ? cachedFootball.upcomingMatches : [])
+  );
+  const [finishedMatches, setFinishedMatches] = useState<LiveMatchItem[]>(
+    () => (Array.isArray(cachedFootball?.finishedMatches) ? cachedFootball.finishedMatches : [])
+  );
+  const [standings, setStandings] = useState<LiveStandingItem[]>(
+    () => (Array.isArray(cachedFootball?.standings) ? cachedFootball.standings : [])
+  );
   const [standingsLeague, setStandingsLeague] = useState<string>('eng.1');
-  const [transferAlerts, setTransferAlerts] = useState<LiveNewsItem[]>([]);
-  const [allFootballNews, setAllFootballNews] = useState<LiveNewsItem[]>([]);
-  const [breakingBanner, setBreakingBanner] = useState<LiveNewsItem | null>(null);
-  const [footballSyncedAt, setFootballSyncedAt] = useState<number>(0);
+  const [transferAlerts, setTransferAlerts] = useState<LiveNewsItem[]>(
+    () => (Array.isArray(cachedFootball?.transferAlerts) ? cachedFootball.transferAlerts : [])
+  );
+  const [allFootballNews, setAllFootballNews] = useState<LiveNewsItem[]>(
+    () => (Array.isArray(cachedFootball?.allFootballNews) ? cachedFootball.allFootballNews : [])
+  );
+  const [breakingBanner, setBreakingBanner] = useState<LiveNewsItem | null>(
+    () => cachedFootball?.breakingBanner || null
+  );
+  const [footballSyncedAt, setFootballSyncedAt] = useState<number>(
+    () => Number(cachedFootball?.footballSyncedAt || 0)
+  );
   const [footballApiError, setFootballApiError] = useState<string>('');
   const [standingsApiError, setStandingsApiError] = useState<string>('');
   const [unreadTransferAlertCount, setUnreadTransferAlertCount] = useState<number>(0);
@@ -279,11 +312,30 @@ export function useRewardsAndWorld(params: {
           awayShort: m.awayShort || m.awayTeam.slice(0, 3).toUpperCase(),
         });
 
-        setLiveMatches((liveData.liveMatches || []).filter((m) => m.status === 'LIVE').map(enrichMatch));
-        setUpcomingMatches((liveData.upcomingMatches || []).map(enrichMatch));
-        setFinishedMatches((liveData.finishedMatches || []).map(enrichMatch));
-        setStandings(liveData.standings || []);
-        setFootballSyncedAt(liveData.syncedAt || Date.now());
+        const nextLive = (liveData.liveMatches || []).filter((m) => m.status === 'LIVE').map(enrichMatch);
+        const nextUpcoming = (liveData.upcomingMatches || []).map(enrichMatch);
+        const nextFinished = (liveData.finishedMatches || []).map(enrichMatch);
+        const nextStandings = liveData.standings || [];
+        const nextSyncedAt = liveData.syncedAt || Date.now();
+        setLiveMatches(nextLive);
+        setUpcomingMatches(nextUpcoming);
+        setFinishedMatches(nextFinished);
+        setStandings(nextStandings);
+        setFootballSyncedAt(nextSyncedAt);
+        try {
+          localStorage.setItem(
+            'mirex_football_cache_v1',
+            JSON.stringify({
+              liveMatches: nextLive,
+              upcomingMatches: nextUpcoming.slice(0, 20),
+              finishedMatches: nextFinished.slice(0, 20),
+              standings: nextStandings,
+              footballSyncedAt: nextSyncedAt,
+            })
+          );
+        } catch {
+          // Ignore quota errors
+        }
       }
       if (newsResp.ok) {
         const newsData = (await newsResp.json()) as {
@@ -333,11 +385,16 @@ export function useRewardsAndWorld(params: {
   }, [standingsLeague]);
 
   useEffect(() => {
-    void refreshLiveFootball();
+    const initTimer = window.setTimeout(() => {
+      void refreshLiveFootball();
+    }, 2500);
     const timer = window.setInterval(() => {
       void refreshLiveFootball();
     }, 60_000);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.clearInterval(timer);
+    };
   }, [refreshLiveFootball]);
 
   const toggleTransferPush = useCallback(async () => {

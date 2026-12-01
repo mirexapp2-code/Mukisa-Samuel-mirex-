@@ -112,6 +112,33 @@ const DRAFT_STORAGE_KEY = 'mirex_drafts_v1';
 const VERIFICATION_INBOX_KEY = 'mirex_verification_inbox_v1';
 const DELETED_FOR_ME_KEY = 'mirex_deleted_for_me_v1';
 const USER_PREFS_BY_UID_KEY = 'mirex_prefs_by_uid_v1';
+const CLOUD_SNAPSHOT_CACHE_KEY = 'mirex_cloud_snapshot_v1';
+
+interface CloudSnapshotCache {
+  uid: string;
+  userPublic: UserPublic | null;
+  userPrivate: UserPrivate | null;
+  contacts: Contact[];
+  conversations: Conversation[];
+  messagesByConv: Record<string, Message[]>;
+  profiles: Record<string, UserPublic>;
+  calls: CallSession[];
+  savedAt: number;
+}
+
+function loadCloudSnapshotCache(): CloudSnapshotCache | null {
+  try {
+    const raw = localStorage.getItem(CLOUD_SNAPSHOT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CloudSnapshotCache;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.uid !== 'string' || !parsed.uid) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
 
 interface PerUidPrefs {
   blockedUids?: string[];
@@ -423,19 +450,44 @@ export function useMirexStore() {
   const autoDirCheckedUidRef = useRef<string | null>(null);
   const typingWriteAtRef = useRef<Record<string, number>>({});
 
-  // Firestore-backed live state when signed in
-  const [cloudUserPublic, setCloudUserPublic] = useState<UserPublic | null>(null);
-  const [cloudUserPrivate, setCloudUserPrivate] = useState<UserPrivate | null>(null);
-  const [cloudContacts, setCloudContacts] = useState<Contact[]>([]);
-  const [cloudConversations, setCloudConversations] = useState<Conversation[]>([]);
+  const [initialCloudSnapshot] = useState<CloudSnapshotCache | null>(() =>
+    loadCloudSnapshotCache()
+  );
+  const [cachedCloudUid, setCachedCloudUid] = useState<string | null>(
+    () => initialCloudSnapshot?.uid || null
+  );
+
+  // Firestore-backed live state when signed in (hydrated immediately from localStorage cache)
+  const [cloudUserPublic, setCloudUserPublic] = useState<UserPublic | null>(
+    () => initialCloudSnapshot?.userPublic || null
+  );
+  const [cloudUserPrivate, setCloudUserPrivate] = useState<UserPrivate | null>(
+    () => initialCloudSnapshot?.userPrivate || null
+  );
+  const [cloudContacts, setCloudContacts] = useState<Contact[]>(() =>
+    Array.isArray(initialCloudSnapshot?.contacts) ? initialCloudSnapshot.contacts : []
+  );
+  const [cloudConversations, setCloudConversations] = useState<Conversation[]>(() =>
+    Array.isArray(initialCloudSnapshot?.conversations) ? initialCloudSnapshot.conversations : []
+  );
   const [cloudStatuses, setCloudStatuses] = useState<StatusUpdate[]>([]);
-  const [cloudCalls, setCloudCalls] = useState<CallSession[]>([]);
+  const [cloudCalls, setCloudCalls] = useState<CallSession[]>(() =>
+    Array.isArray(initialCloudSnapshot?.calls) ? initialCloudSnapshot.calls : []
+  );
   const [cloudChannels, setCloudChannels] = useState<Channel[]>([]);
   const [cloudChannelPostsById, setCloudChannelPostsById] = useState<Record<string, ChannelPost[]>>({});
   const [cloudCommunities, setCloudCommunities] = useState<Community[]>([]);
-  const [cloudMessagesByConv, setCloudMessagesByConv] = useState<Record<string, Message[]>>({});
+  const [cloudMessagesByConv, setCloudMessagesByConv] = useState<Record<string, Message[]>>(() =>
+    initialCloudSnapshot?.messagesByConv && typeof initialCloudSnapshot.messagesByConv === 'object'
+      ? initialCloudSnapshot.messagesByConv
+      : {}
+  );
   const [cloudMembersByConv, setCloudMembersByConv] = useState<Record<string, ConversationMember[]>>({});
-  const [cloudProfiles, setCloudProfiles] = useState<Record<string, UserPublic>>({});
+  const [cloudProfiles, setCloudProfiles] = useState<Record<string, UserPublic>>(() =>
+    initialCloudSnapshot?.profiles && typeof initialCloudSnapshot.profiles === 'object'
+      ? initialCloudSnapshot.profiles
+      : {}
+  );
   const [cloudDirectoryUsers, setCloudDirectoryUsers] = useState<UserPublic[]>([]);
   const [rtdbPresenceByUid, setRtdbPresenceByUid] = useState<
     Record<string, { state: 'online' | 'offline'; lastChanged: number }>
@@ -695,64 +747,159 @@ export function useMirexStore() {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
-      if (user) {
-        clearStoredGuestUser();
-        setGuestUser(null);
-        if (!user.isAnonymous) {
-          const providerId = user.providerData?.[0]?.providerId || '';
-          const inferredMethod: 'google' | 'phone' | 'email' =
-            pendingVerifyMethodRef.current ||
-            (providerId === 'phone' || user.phoneNumber
-              ? 'phone'
-              : providerId === 'password'
-              ? 'email'
-              : 'google');
-          const forceNew = Boolean(pendingVerifyMethodRef.current);
-          pendingVerifyMethodRef.current = null;
-          deliverVerificationMessage({
-            uid: user.uid,
-            method: inferredMethod,
-            displayName:
-              user.displayName ||
-              signupSeedRef.current?.displayName ||
-              user.email?.split('@')[0] ||
-              user.phoneNumber ||
-              'Mirex User',
-            email: user.email || '',
-            phone: user.phoneNumber || signupSeedRef.current?.phone || '',
-            emailVerified: user.emailVerified,
-            forceNewMessage: forceNew,
-          });
+      if (!user) {
+        setCachedCloudUid((prevCached) => {
+          if (prevCached) {
+            setCloudUserPublic(null);
+            setCloudUserPrivate(null);
+            setCloudContacts([]);
+            setCloudConversations([]);
+            setCloudMessagesByConv({});
+            setCloudCalls([]);
+            setCloudProfiles({});
+          }
+          return null;
+        });
+        try {
+          localStorage.removeItem(CLOUD_SNAPSHOT_CACHE_KEY);
+        } catch {
+          // Ignore
         }
+        return;
+      }
+
+      setCachedCloudUid((prevCached) => {
+        if (prevCached && prevCached !== user.uid) {
+          setCloudUserPublic(null);
+          setCloudUserPrivate(null);
+          setCloudContacts([]);
+          setCloudConversations([]);
+          setCloudMessagesByConv({});
+          setCloudCalls([]);
+          setCloudProfiles({});
+          try {
+            localStorage.removeItem(CLOUD_SNAPSHOT_CACHE_KEY);
+          } catch {
+            // Ignore
+          }
+        }
+        return user.uid;
+      });
+
+      clearStoredGuestUser();
+      setGuestUser(null);
+      if (!user.isAnonymous) {
+        const providerId = user.providerData?.[0]?.providerId || '';
+        const inferredMethod: 'google' | 'phone' | 'email' =
+          pendingVerifyMethodRef.current ||
+          (providerId === 'phone' || user.phoneNumber
+            ? 'phone'
+            : providerId === 'password'
+            ? 'email'
+            : 'google');
+        const forceNew = Boolean(pendingVerifyMethodRef.current);
+        pendingVerifyMethodRef.current = null;
+        deliverVerificationMessage({
+          uid: user.uid,
+          method: inferredMethod,
+          displayName:
+            user.displayName ||
+            signupSeedRef.current?.displayName ||
+            user.email?.split('@')[0] ||
+            user.phoneNumber ||
+            'Mirex User',
+          email: user.email || '',
+          phone: user.phoneNumber || signupSeedRef.current?.phone || '',
+          emailVerified: user.emailVerified,
+          forceNewMessage: forceNew,
+        });
       }
     });
     return () => unsub();
   }, [deliverVerificationMessage, notify]);
 
+  // Persist lightweight cloud snapshot (chats, messages, contacts, profile) for instant cold-boot & offline startup
+  useEffect(() => {
+    if (!firebaseUser?.uid) return;
+    const timer = window.setTimeout(() => {
+      try {
+        const recentConvs = cloudConversations.slice(0, 50);
+        const trimmedMsgs: Record<string, Message[]> = {};
+        recentConvs.slice(0, 25).forEach((conv) => {
+          const list = cloudMessagesByConv[conv.id];
+          if (Array.isArray(list) && list.length > 0) {
+            trimmedMsgs[conv.id] = list.slice(-25).map((m) =>
+              m.mediaUrl && m.mediaUrl.length > 32768 ? { ...m, mediaUrl: '' } : m
+            );
+          }
+        });
+        const trimmedProfiles: Record<string, UserPublic> = {};
+        Object.entries(cloudProfiles)
+          .slice(0, 80)
+          .forEach(([pid, prof]) => {
+            trimmedProfiles[pid] =
+              prof.photoUrl && prof.photoUrl.length > 24576
+                ? { ...prof, photoUrl: '' }
+                : prof;
+          });
+        const cleanUserPublic =
+          cloudUserPublic && cloudUserPublic.photoUrl && cloudUserPublic.photoUrl.length > 48000
+            ? { ...cloudUserPublic, photoUrl: '' }
+            : cloudUserPublic;
+        const snapshot: CloudSnapshotCache = {
+          uid: firebaseUser.uid,
+          userPublic: cleanUserPublic,
+          userPrivate: cloudUserPrivate,
+          contacts: cloudContacts.slice(0, 100),
+          conversations: recentConvs,
+          messagesByConv: trimmedMsgs,
+          profiles: trimmedProfiles,
+          calls: cloudCalls.slice(0, 30),
+          savedAt: Date.now(),
+        };
+        localStorage.setItem(CLOUD_SNAPSHOT_CACHE_KEY, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 700);
+    return () => window.clearTimeout(timer);
+  }, [
+    firebaseUser?.uid,
+    cloudUserPublic,
+    cloudUserPrivate,
+    cloudContacts,
+    cloudConversations,
+    cloudMessagesByConv,
+    cloudProfiles,
+    cloudCalls,
+  ]);
+
   const isCloudMode = Boolean(firebaseUser);
+  const useCloudRead = isCloudMode || (!authReady && Boolean(cachedCloudUid));
   const isGuest = Boolean(firebaseUser ? firebaseUser.isAnonymous : guestUser);
-  const currentUid = firebaseUser?.uid || localWs.userPublic.uid;
-  const userPublic = isCloudMode
+  const currentUid =
+    firebaseUser?.uid || (!authReady && cachedCloudUid ? cachedCloudUid : localWs.userPublic.uid);
+  const userPublic = useCloudRead
     ? cloudUserPublic || {
         ...STARTER_USER_PUBLIC,
-        uid: firebaseUser!.uid,
+        uid: currentUid,
         displayName:
-          firebaseUser!.displayName ||
+          firebaseUser?.displayName ||
           signupSeedRef.current?.displayName ||
-          firebaseUser!.email?.split('@')[0] ||
-          firebaseUser!.phoneNumber ||
+          firebaseUser?.email?.split('@')[0] ||
+          firebaseUser?.phoneNumber ||
           'Mirex User',
-        photoUrl: firebaseUser!.photoURL || '',
+        photoUrl: firebaseUser?.photoURL || '',
       }
     : localWs.userPublic;
   const currentUidPrefs = userPrefsByUid[currentUid] || {};
-  const userPrivate: UserPrivate = isCloudMode
+  const userPrivate: UserPrivate = useCloudRead
     ? {
         ...(cloudUserPrivate || {
           ...STARTER_USER_PRIVATE,
-          uid: firebaseUser!.uid,
-          email: firebaseUser!.email || '',
-          phone: firebaseUser!.phoneNumber || signupSeedRef.current?.phone || '',
+          uid: currentUid,
+          email: firebaseUser?.email || '',
+          phone: firebaseUser?.phoneNumber || signupSeedRef.current?.phone || '',
         }),
         chatWallpaper: localWs.userPrivate.chatWallpaper || 'doodle',
         favoriteContactIds: localWs.userPrivate.favoriteContactIds || [],
@@ -1719,19 +1866,19 @@ export function useMirexStore() {
     [cloudMembersByConv, firebaseUser, userPublic.displayName, userPublic.photoUrl]
   );
 
-  // Derived unified lists
+  // Derived unified lists (render immediately from cached snapshot while Firebase initializes)
   const contacts = useMemo(
-    () => (isCloudMode ? cloudContacts : localWs.contacts),
-    [isCloudMode, cloudContacts, localWs.contacts]
+    () => (useCloudRead ? cloudContacts : localWs.contacts),
+    [useCloudRead, cloudContacts, localWs.contacts]
   );
 
   const directoryUsers = useMemo(
-    () => (isCloudMode ? cloudDirectoryUsers : []),
-    [isCloudMode, cloudDirectoryUsers]
+    () => (useCloudRead ? cloudDirectoryUsers : []),
+    [useCloudRead, cloudDirectoryUsers]
   );
 
   const peerProfiles = useMemo(() => {
-    if (!isCloudMode) return STARTER_PROFILES;
+    if (!useCloudRead) return STARTER_PROFILES;
     const merged: Record<string, UserPublic> = { ...STARTER_PROFILES, ...cloudProfiles };
     Object.entries(rtdbPresenceByUid).forEach(([uid, rt]) => {
       if (merged[uid]) {
@@ -1743,7 +1890,7 @@ export function useMirexStore() {
       }
     });
     return merged;
-  }, [isCloudMode, cloudProfiles, rtdbPresenceByUid]);
+  }, [useCloudRead, cloudProfiles, rtdbPresenceByUid]);
 
   const deletedForMeSet = useMemo(
     () => new Set(deletedForMeByUid[currentUid] || []),
@@ -1805,7 +1952,7 @@ export function useMirexStore() {
         return b.lastMessageAt - a.lastMessageAt;
       });
 
-    if (!isCloudMode) {
+    if (!useCloudRead) {
       return sortByPinnedThenRecent(
         localWs.conversations
           .filter((conv) => !deletedConvIdSet.has(conv.id))
@@ -1916,7 +2063,7 @@ export function useMirexStore() {
 
     return sortByPinnedThenRecent(mappedCloud);
   }, [
-    isCloudMode,
+    useCloudRead,
     localWs.conversations,
     localWs.messagesByConv,
     cloudConversations,
@@ -1936,22 +2083,22 @@ export function useMirexStore() {
   ]);
 
   const statuses = useMemo(() => {
-    const raw = isCloudMode ? cloudStatuses : localWs.statuses;
+    const raw = useCloudRead ? cloudStatuses : localWs.statuses;
     const cutoff = Date.now() - STATUS_TTL_MS;
     return raw.filter(
       (s) => (!s.createdAt || s.createdAt >= cutoff) && !blockedUidSet.has(s.authorId)
     );
-  }, [isCloudMode, cloudStatuses, localWs.statuses, blockedUidSet]);
+  }, [useCloudRead, cloudStatuses, localWs.statuses, blockedUidSet]);
 
   const calls = useMemo(
-    () => (isCloudMode ? cloudCalls : localWs.calls),
-    [isCloudMode, cloudCalls, localWs.calls]
+    () => (useCloudRead ? cloudCalls : localWs.calls),
+    [useCloudRead, cloudCalls, localWs.calls]
   );
 
   const scheduledCalls = localWs.scheduledCalls || [];
 
   const messagesByConv = useMemo(() => {
-    const rawMap = !isCloudMode
+    const rawMap = !useCloudRead
       ? localWs.messagesByConv
       : (() => {
           const merged: Record<string, Message[]> = { ...cloudMessagesByConv };
@@ -1978,7 +2125,7 @@ export function useMirexStore() {
     }
     return filtered;
   }, [
-    isCloudMode,
+    useCloudRead,
     cloudMessagesByConv,
     localWs.messagesByConv,
     verificationInboxByUid,
@@ -1988,8 +2135,8 @@ export function useMirexStore() {
   ]);
 
   const membersByConv = useMemo(
-    () => (isCloudMode ? cloudMembersByConv : localWs.membersByConv),
-    [isCloudMode, cloudMembersByConv, localWs.membersByConv]
+    () => (useCloudRead ? cloudMembersByConv : localWs.membersByConv),
+    [useCloudRead, cloudMembersByConv, localWs.membersByConv]
   );
 
   const channels = useMemo(
@@ -2327,10 +2474,19 @@ export function useMirexStore() {
       lastConvPingRef.current = {};
       lastChimeByConvRef.current = {};
       setActiveConvId(null);
+      setCachedCloudUid(null);
       setCloudUserPublic(null);
       setCloudUserPrivate(null);
       setCloudConversations([]);
       setCloudContacts([]);
+      setCloudMessagesByConv({});
+      setCloudCalls([]);
+      setCloudProfiles({});
+      try {
+        localStorage.removeItem(CLOUD_SNAPSHOT_CACHE_KEY);
+      } catch {
+        // Ignore
+      }
       notify('Signed out of Mirex');
     } catch (err) {
       console.error(err);

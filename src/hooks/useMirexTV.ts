@@ -325,16 +325,16 @@ export async function extractVideoThumbnail(file: Blob): Promise<string> {
       vid.onseeked = () => {
         try {
           window.clearTimeout(timer);
-          const w = vid.videoWidth || 360;
-          const h = vid.videoHeight || 640;
-          const scale = Math.min(1, 360 / Math.max(w, 1));
+          const w = vid.videoWidth || 240;
+          const h = vid.videoHeight || 426;
+          const scale = Math.min(1, 240 / Math.max(w, 1));
           const canvas = document.createElement('canvas');
-          canvas.width = Math.max(120, Math.round(w * scale));
-          canvas.height = Math.max(120, Math.round(h * scale));
+          canvas.width = Math.max(96, Math.round(w * scale));
+          canvas.height = Math.max(96, Math.round(h * scale));
           const ctx = canvas.getContext('2d');
           if (ctx) {
             ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-            finish(canvas.toDataURL('image/jpeg', 0.72));
+            finish(canvas.toDataURL('image/jpeg', 0.55));
             return;
           }
           finish('');
@@ -406,16 +406,21 @@ export function useMirexTV({
     loadLocal<Record<string, MirexTVComment[]>>(LOCAL_TV_COMMENTS_KEY, {})
   );
 
+  const [tvLimit, setTvLimit] = useState(12);
+  const loadMoreVideos = useCallback(() => {
+    setTvLimit((prev) => Math.min(120, prev + 9));
+  }, []);
+
   const isOwnerAdmin = useMemo(() => {
     const email = (firebaseUser?.email || '').trim().toLowerCase();
     return email === MIREX_OWNER_EMAIL && Boolean(firebaseUser?.emailVerified || !isCloudMode);
   }, [firebaseUser?.email, firebaseUser?.emailVerified, isCloudMode]);
 
-  // Firestore real-time listeners when authenticated in cloud mode
+  // Paginated Firestore real-time listener for Mirex Vibes videos (loads 12 initially, +9 as user scrolls)
   useEffect(() => {
     if (!isCloudMode || !firebaseUser) return;
 
-    const qVideos = query(collection(db, 'tv_videos'), orderBy('createdAt', 'desc'), limit(120));
+    const qVideos = query(collection(db, 'tv_videos'), orderBy('createdAt', 'desc'), limit(tvLimit));
     const unsubVideos = onSnapshot(
       qVideos,
       (snap) => {
@@ -455,11 +460,21 @@ export function useMirexTV({
           };
         });
         setVideos(list);
+        saveLocal(LOCAL_TV_VIDEOS_KEY, list.slice(0, 24));
       },
       (err) => {
         handleFirestoreError(err, OperationType.LIST, 'tv_videos');
       }
     );
+
+    return () => {
+      unsubVideos();
+    };
+  }, [firebaseUser, isCloudMode, tvLimit]);
+
+  // Firestore real-time listeners for follows, ads, gifts, reports, ledger
+  useEffect(() => {
+    if (!isCloudMode || !firebaseUser) return;
 
     const unsubFollows = onSnapshot(
       collection(db, 'tv_follows'),
@@ -617,7 +632,6 @@ export function useMirexTV({
     );
 
     return () => {
-      unsubVideos();
       unsubFollows();
       unsubAds();
       unsubGiftsA();
@@ -1398,6 +1412,7 @@ export function useMirexTV({
   return {
     videos: rankedVideos,
     allVideos: videos,
+    loadMoreVideos,
     follows,
     followingUidSet,
     gifts,

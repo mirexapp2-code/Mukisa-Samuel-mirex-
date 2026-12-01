@@ -109,30 +109,32 @@ export async function resolvePlayableMediaUrl(url: string): Promise<string> {
   }
 
   if (url.startsWith(IDB_PREFIX)) return '';
-
-  // Warm cache in background for remote HTTP/Firebase Storage/server video URLs
-  if (!warmingUrls.has(url) && (url.startsWith('http') || url.startsWith('/uploads/'))) {
-    warmingUrls.add(url);
-    void fetch(url)
-      .then((res) => {
-        if (!res.ok) return null;
-        const ct = (res.headers.get('content-type') || '').toLowerCase();
-        if (!ct.startsWith('video/') && !ct.includes('octet-stream')) return null;
-        return res.blob();
-      })
-      .then((blob) => {
-        if (blob && blob.size > 0 && blob.size <= MAX_TV_VIDEO_BYTES) {
-          return cacheVideoBlobForUrl(url, blob);
-        }
-        return undefined;
-      })
-      .catch(() => {})
-      .finally(() => {
-        warmingUrls.delete(url);
-      });
-  }
-
   return url;
+}
+
+export function warmVideoCache(url: string): void {
+  if (!url || url.startsWith(IDB_PREFIX)) return;
+  if (memoryUrlCache.has(url) || warmingUrls.has(url)) return;
+  if (!url.startsWith('http') && !url.startsWith('/uploads/')) return;
+
+  warmingUrls.add(url);
+  void fetch(url)
+    .then((res) => {
+      if (!res.ok) return null;
+      const ct = (res.headers.get('content-type') || '').toLowerCase();
+      if (!ct.startsWith('video/') && !ct.includes('octet-stream')) return null;
+      return res.blob();
+    })
+    .then((blob) => {
+      if (blob && blob.size > 0 && blob.size <= MAX_TV_VIDEO_BYTES) {
+        return cacheVideoBlobForUrl(url, blob);
+      }
+      return undefined;
+    })
+    .catch(() => {})
+    .finally(() => {
+      warmingUrls.delete(url);
+    });
 }
 
 export function getCachedPlayableMediaUrl(url: string): string {
@@ -158,8 +160,6 @@ export function useResolvedMediaUrl(url: string): string {
     }
     if (!url.startsWith(IDB_PREFIX)) {
       setResolved(url);
-      // Warm cache in background for instant future tab switches
-      void resolvePlayableMediaUrl(url);
       return;
     }
     let cancelled = false;

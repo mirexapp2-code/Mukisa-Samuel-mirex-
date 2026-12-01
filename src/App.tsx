@@ -1602,6 +1602,7 @@ function MirexApp() {
             pendingUploadFile={pendingTVUpload?.file || null}
             pendingUploadCaption={pendingTVUpload?.caption || ''}
             onClearPendingUpload={() => setPendingTVUpload(null)}
+            onLoadMoreVideos={mirexTV.loadMoreVideos}
             getCreatorStats={mirexTV.getCreatorStats}
             onExitMirexTV={() => setMirexTVOpen(false)}
             onPublishVideo={mirexTV.publishVideo}

@@ -8,8 +8,8 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
   const [fading, setFading] = useState(false);
 
   useEffect(() => {
-    const fadeTimer = setTimeout(() => setFading(true), 3700);
-    const doneTimer = setTimeout(() => onDone(), 4000);
+    const fadeTimer = setTimeout(() => setFading(true), 1750);
+    const doneTimer = setTimeout(() => onDone(), 2000);
     return () => {
       clearTimeout(fadeTimer);
       clearTimeout(doneTimer);
@@ -19,7 +19,11 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
   return (
     <div
       aria-label="Loading Mirex"
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#008069] to-[#005C4B] dark:from-[#0B141A] dark:via-[#0F231E] dark:to-[#0B141A] py-12 transition-opacity duration-300 ${
+      onClick={() => {
+        setFading(true);
+        onDone();
+      }}
+      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#008069] to-[#005C4B] dark:from-[#0B141A] dark:via-[#0F231E] dark:to-[#0B141A] py-12 transition-opacity duration-200 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >

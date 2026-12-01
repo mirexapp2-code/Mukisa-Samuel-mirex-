@@ -52,7 +52,7 @@ import {
 import { Avatar } from './Avatar';
 import { VideoUploadModal } from './VideoUploadModal';
 import { ShareToMirexModal } from './ShareToMirexModal';
-import { useResolvedMediaUrl } from '../lib/videoMedia';
+import { useResolvedMediaUrl, warmVideoCache } from '../lib/videoMedia';
 
 type FeedSlideItem =
   | { kind: 'video'; id: string; video: MirexTVVideo }
@@ -85,6 +85,7 @@ interface MirexTVViewProps {
   pendingUploadCaption?: string;
   isVisible?: boolean;
   onClearPendingUpload?: () => void;
+  onLoadMoreVideos?: () => void;
   getCreatorStats: (creatorUid: string) => {
     videos: MirexTVVideo[];
     totalViews: number;
@@ -383,6 +384,7 @@ export function MirexTVView({
   pendingUploadCaption,
   isVisible = true,
   onClearPendingUpload,
+  onLoadMoreVideos,
   getCreatorStats,
   onExitMirexTV,
   onPublishVideo,
@@ -470,6 +472,12 @@ export function MirexTVView({
     }
   }, [pendingUploadFile, pendingUploadCaption]);
 
+  const [loadedVideoLimit, setLoadedVideoLimit] = useState(3);
+
+  useEffect(() => {
+    setLoadedVideoLimit(3);
+  }, [feedMode, hashtagFilter]);
+
   const filteredVideos = useMemo(() => {
     let list = videos;
     if (feedMode === 'following') {
@@ -486,11 +494,25 @@ export function MirexTVView({
     return list;
   }, [feedMode, followingUidSet, hashtagFilter, videos]);
 
+  useEffect(() => {
+    const targetId = justPublishedVideoId || initialVideoId;
+    if (!targetId) return;
+    const targetIdx = filteredVideos.findIndex((v) => v.id === targetId);
+    if (targetIdx >= loadedVideoLimit) {
+      setLoadedVideoLimit(targetIdx + 2);
+    }
+  }, [filteredVideos, initialVideoId, justPublishedVideoId, loadedVideoLimit]);
+
+  const visibleVideos = useMemo(
+    () => filteredVideos.slice(0, loadedVideoLimit),
+    [filteredVideos, loadedVideoLimit]
+  );
+
   // Interleave 1 active Sponsored Ad after every 3 videos
   const slides = useMemo<FeedSlideItem[]>(() => {
     const out: FeedSlideItem[] = [];
     let adCursor = 0;
-    filteredVideos.forEach((video, idx) => {
+    visibleVideos.forEach((video, idx) => {
       out.push({ kind: 'video', id: `v_${video.id}`, video });
       if (activeAds.length > 0 && (idx + 1) % 3 === 0) {
         const ad = activeAds[adCursor % activeAds.length];
@@ -499,7 +521,35 @@ export function MirexTVView({
       }
     });
     return out;
-  }, [activeAds, filteredVideos]);
+  }, [activeAds, visibleVideos]);
+
+  // Lazy load next 3 videos as user scrolls near bottom
+  useEffect(() => {
+    if (!isVisible || slides.length === 0) return;
+    if (activeSlideIndex >= slides.length - 2) {
+      if (loadedVideoLimit < filteredVideos.length) {
+        setLoadedVideoLimit((prev) => Math.min(filteredVideos.length, prev + 3));
+      } else {
+        onLoadMoreVideos?.();
+      }
+    }
+  }, [
+    activeSlideIndex,
+    filteredVideos.length,
+    isVisible,
+    loadedVideoLimit,
+    onLoadMoreVideos,
+    slides.length,
+  ]);
+
+  // Warm cache on-demand only for the currently active video
+  useEffect(() => {
+    if (!isVisible) return;
+    const activeSlide = slides[activeSlideIndex];
+    if (activeSlide?.kind === 'video' && activeSlide.video.videoUrl) {
+      warmVideoCache(activeSlide.video.videoUrl);
+    }
+  }, [activeSlideIndex, isVisible, slides]);
 
   // Jump to initialVideoId if deep-linked via ?tv=
   useEffect(() => {
@@ -1004,6 +1054,7 @@ export function MirexTVView({
           className="flex-1 overflow-y-auto snap-y snap-mandatory no-scrollbar relative"
         >
           {slides.map((slide, idx) => {
+            const inVideoWindow = Math.abs(idx - activeSlideIndex) <= 1;
             if (slide.kind === 'ad') {
               const ad = slide.ad;
               const isAdSlideActive = isVisible && idx === activeSlideIndex;
@@ -1017,20 +1068,26 @@ export function MirexTVView({
                   className="snap-start h-full w-full relative bg-[#090B0E] flex items-center justify-center overflow-hidden"
                 >
                   {ad.mediaType === 'video' ? (
-                    <ResolvedVideo
-                      videoRef={(el) => {
-                        videoRefs.current[slide.id] = el;
-                      }}
-                      rawSrc={ad.mediaUrl}
-                      shouldPlay={isAdSlideActive}
-                      wantMuted={isMuted}
-                      preload={Math.abs(idx - activeSlideIndex) <= 1 ? 'auto' : 'metadata'}
-                      className="w-full h-full object-cover"
-                    />
+                    inVideoWindow ? (
+                      <ResolvedVideo
+                        videoRef={(el) => {
+                          videoRefs.current[slide.id] = el;
+                        }}
+                        rawSrc={ad.mediaUrl}
+                        shouldPlay={isAdSlideActive}
+                        wantMuted={isMuted}
+                        preload="auto"
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full bg-[#090B0E]" />
+                    )
                   ) : (
                     <img
                       src={ad.mediaUrl}
                       alt={ad.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-full object-cover"
                     />
                   )}
@@ -1091,74 +1148,87 @@ export function MirexTVView({
                   onClick={(e) => handleVideoSurfaceTap(e, slide.id, video)}
                   className="absolute inset-0 flex items-center justify-center cursor-pointer"
                 >
-                  <ResolvedVideo
-                    videoRef={(el) => {
-                      videoRefs.current[slide.id] = el;
-                    }}
-                    rawSrc={video.videoUrl}
-                    shouldPlay={isSlideActive}
-                    wantMuted={wantSlideMuted}
-                    playbackRate={video.playbackRate || 1}
-                    preload={Math.abs(idx - activeSlideIndex) <= 1 ? 'auto' : 'metadata'}
-                    style={{ filter: video.filterCss || 'none' }}
-                    onReadyToPlay={(el) => {
-                      const saved = playbackTimesRef.current[slide.id];
-                      if (
-                        typeof saved === 'number' &&
-                        saved > 0.2 &&
-                        Math.abs(el.currentTime - saved) > 0.6
-                      ) {
-                        try {
-                          el.currentTime = saved;
-                        } catch {
-                          // ignore
+                  {inVideoWindow ? (
+                    <ResolvedVideo
+                      videoRef={(el) => {
+                        videoRefs.current[slide.id] = el;
+                      }}
+                      rawSrc={video.videoUrl}
+                      shouldPlay={isSlideActive}
+                      wantMuted={wantSlideMuted}
+                      playbackRate={video.playbackRate || 1}
+                      preload="auto"
+                      style={{ filter: video.filterCss || 'none' }}
+                      onReadyToPlay={(el) => {
+                        const saved = playbackTimesRef.current[slide.id];
+                        if (
+                          typeof saved === 'number' &&
+                          saved > 0.2 &&
+                          Math.abs(el.currentTime - saved) > 0.6
+                        ) {
+                          try {
+                            el.currentTime = saved;
+                          } catch {
+                            // ignore
+                          }
+                        } else if (video.trimStartSec > 0 && el.currentTime < video.trimStartSec) {
+                          try {
+                            el.currentTime = video.trimStartSec;
+                          } catch {
+                            // ignore
+                          }
                         }
-                      } else if (video.trimStartSec > 0 && el.currentTime < video.trimStartSec) {
-                        try {
+                      }}
+                      onLoadedMetadata={(e) => {
+                        const el = e.currentTarget;
+                        const dur = Number.isFinite(el.duration) ? el.duration : 0;
+                        setProgressBySlideId((prev) => ({
+                          ...prev,
+                          [slide.id]: {
+                            currentTime: prev[slide.id]?.currentTime || el.currentTime || 0,
+                            duration: dur,
+                          },
+                        }));
+                      }}
+                      onTimeUpdate={(e) => {
+                        const el = e.currentTarget;
+                        if (
+                          video.trimEndSec > video.trimStartSec &&
+                          el.currentTime >= video.trimEndSec
+                        ) {
                           el.currentTime = video.trimStartSec;
-                        } catch {
-                          // ignore
                         }
-                      }
-                    }}
-                    onLoadedMetadata={(e) => {
-                      const el = e.currentTarget;
-                      const dur = Number.isFinite(el.duration) ? el.duration : 0;
-                      setProgressBySlideId((prev) => ({
-                        ...prev,
-                        [slide.id]: {
-                          currentTime: prev[slide.id]?.currentTime || el.currentTime || 0,
-                          duration: dur,
-                        },
-                      }));
-                    }}
-                    onTimeUpdate={(e) => {
-                      const el = e.currentTarget;
-                      if (
-                        video.trimEndSec > video.trimStartSec &&
-                        el.currentTime >= video.trimEndSec
-                      ) {
-                        el.currentTime = video.trimStartSec;
-                      }
-                      playbackTimesRef.current[slide.id] = el.currentTime;
-                      const dur = Number.isFinite(el.duration) ? el.duration : 0;
-                      setProgressBySlideId((prev) => ({
-                        ...prev,
-                        [slide.id]: {
-                          currentTime: el.currentTime,
-                          duration: dur > 0 ? dur : prev[slide.id]?.duration || 0,
-                        },
-                      }));
-                    }}
-                    onEnded={(e) => {
-                      const el = e.currentTarget;
-                      el.currentTime = video.trimStartSec > 0 ? video.trimStartSec : 0;
-                      if (isSlideActive) {
-                        safePlayVideo(el, wantSlideMuted);
-                      }
-                    }}
-                    className="w-full h-full object-cover"
-                  />
+                        playbackTimesRef.current[slide.id] = el.currentTime;
+                        const dur = Number.isFinite(el.duration) ? el.duration : 0;
+                        setProgressBySlideId((prev) => ({
+                          ...prev,
+                          [slide.id]: {
+                            currentTime: el.currentTime,
+                            duration: dur > 0 ? dur : prev[slide.id]?.duration || 0,
+                          },
+                        }));
+                      }}
+                      onEnded={(e) => {
+                        const el = e.currentTarget;
+                        el.currentTime = video.trimStartSec > 0 ? video.trimStartSec : 0;
+                        if (isSlideActive) {
+                          safePlayVideo(el, wantSlideMuted);
+                        }
+                      }}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : video.thumbnailUrl ? (
+                    <img
+                      src={video.thumbnailUrl}
+                      alt={video.caption || video.creatorName}
+                      loading="lazy"
+                      decoding="async"
+                      style={{ filter: video.filterCss || 'none' }}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-[#090B0E]" />
+                  )}
 
                   {video.overlayText && (
                     <div
