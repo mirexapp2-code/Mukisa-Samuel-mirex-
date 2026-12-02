@@ -386,6 +386,13 @@ function MirexApp() {
     [store.activeConvId, store.conversations]
   );
   const isChatScreen = Boolean(activeConversation) || activeTab === 'livechat';
+  const showBottomNav = () =>
+    !showSplash &&
+    store.authReady &&
+    !onboardingActive &&
+    overlayView === null &&
+    !activeConversation;
+  const bottomNavVisible = showBottomNav();
 
   // Clean browser/device Back navigation across open overlays & active chat
   useEffect(() => {
@@ -1004,6 +1011,7 @@ function MirexApp() {
       )}
 
       {/* Desktop Left Icon Navigation Rail */}
+      {!showSplash && store.authReady && !onboardingActive && (
       <aside className="hidden lg:flex flex-col items-center justify-between w-[68px] py-4 bg-[#F7F8FA] dark:bg-[#202C33] border-r border-black/8 dark:border-white/10 shrink-0">
         <div className="flex flex-col items-center gap-2.5 w-full">
           <button
@@ -1114,6 +1122,7 @@ function MirexApp() {
           </button>
         </div>
       </aside>
+      )}
 
       {/* Left Column (Mobile Full-Screen Main Screens, Wide Hub for Football / World Room, or Desktop Sidebar List) */}
       <section
@@ -1131,13 +1140,19 @@ function MirexApp() {
         }`}
       >
         {/* Active Screen Content */}
-        <div className="flex-1 min-h-0 overflow-hidden pb-[95px] lg:pb-0">{renderLeftPane()}</div>
+        <div
+          className={`flex-1 min-h-0 overflow-hidden ${
+            bottomNavVisible ? 'pb-[76px] lg:pb-0' : 'pb-0'
+          }`}
+        >
+          {renderLeftPane()}
+        </div>
 
-        {/* Mobile Bottom Navigation Bar */}
-        {overlayView === null && !onboardingActive && (
+        {/* Mobile Bottom Navigation Bar — ONLY shown after entering main app (never on Splash, Welcome, or Profile) */}
+        {bottomNavVisible && (
           <nav
             aria-label="Primary navigation"
-            className="fixed bottom-0 inset-x-0 lg:hidden h-[85px] bg-black dark:bg-black border-t border-white/20 flex items-center overflow-x-auto no-scrollbar px-3 gap-3 z-[9999] shadow-2xl"
+            className="fixed bottom-0 inset-x-0 lg:hidden h-[72px] bg-white dark:bg-[#111B21] border-t border-black/10 dark:border-white/10 flex items-center justify-around overflow-x-auto no-scrollbar px-2 gap-1 z-30 shadow-[0_-2px_12px_rgba(0,0,0,0.06)]"
           >
             {navItems.map((item) => {
               const Icon = item.icon;

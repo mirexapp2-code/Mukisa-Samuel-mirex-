@@ -23,7 +23,7 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
         setFading(true);
         onDone();
       }}
-      className={`fixed inset-0 z-50 flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#008069] to-[#005C4B] dark:from-[#0B141A] dark:via-[#0F231E] dark:to-[#0B141A] py-12 transition-opacity duration-200 ${
+      className={`fixed inset-0 z-[10050] flex flex-col items-center justify-between bg-gradient-to-b from-[#075E54] via-[#008069] to-[#005C4B] py-12 transition-opacity duration-200 ${
         fading ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >
@@ -57,12 +57,9 @@ export function SplashScreen({ onDone }: SplashScreenProps) {
         </span>
       </div>
 
-      <div className="flex flex-col items-center gap-1.5 text-center px-4 pb-2">
-        <span className="text-[11px] uppercase tracking-[0.18em] text-[#D9FDD3]/75">
-          from
-        </span>
-        <span className="text-xs sm:text-sm font-semibold tracking-wide text-white/95">
-          Mukisa Samuel The Company, Busamaga Mbale,Uganda
+      <div className="flex items-center justify-center gap-1.5 text-center px-4 pb-2">
+        <span className="text-xs font-medium tracking-wide text-[#D9FDD3]/90">
+          encrypted messaging
         </span>
       </div>
     </div>
